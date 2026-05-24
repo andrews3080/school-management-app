@@ -1,4 +1,5 @@
 import { useState } from "react"
+import ConfirmModal from "../components/ConfirmModal"
 
 // Avatar helpers
 const avatarColors = [
@@ -26,12 +27,14 @@ const emptyForm = {
   gender: "Male", contact: "", feesDue: 600
 }
 
-function Students({ students, setStudents }) {
-    console.log("Students prop: " ,students);
+function Students({ students, setStudents, showToast }) {
+    //console.log("Students prop: " ,students);
   const [search, setSearch]     = useState("")
   const [showModal, setShowModal] = useState(false)
   const [form, setForm]         = useState(emptyForm)
   const [errors, setErrors]     = useState({})
+  const [confirmId, setConfirmId] = useState(null)
+  const [confirmName, setConfirmName] = useState("")
 
   // Filter students by search
   const filtered = students.filter(s =>
@@ -75,15 +78,28 @@ function Students({ students, setStudents }) {
     setForm(emptyForm)
     setErrors({})
     setShowModal(false)
+    showToast(`${form.fname} ${form.lname} added successfully`)
   }
 
   // Delete student
-  const handleDelete = (id) => {
-    setStudents(students.filter(s => s.id !== id))
-  }
+  // Step 1 — open the confirm modal
+const handleDeleteClick = (id, name) => {
+  setConfirmId(id)
+  setConfirmName(name)
+}
+
+// Step 2 — actually delete after confirmation
+const handleConfirmDelete = () => {
+  setStudents(students.filter(s => s.id !== confirmId))
+  showToast(`${confirmName} removed successfully`, "error")
+  setConfirmId(null)
+  setConfirmName("")
+}
 
   return (
+
     <div>
+      
       {/* Header */}
       <div className="flex items-center justify-between mb-6">
         <div>
@@ -96,6 +112,7 @@ function Students({ students, setStudents }) {
         >
           + Add student
         </button>
+
       </div>
 
       {/* Table card */}
@@ -149,11 +166,11 @@ function Students({ students, setStudents }) {
                 </td>
                 <td className="py-3 text-right">
                   <button
-                    onClick={() => handleDelete(s.id)}
+                    onClick={() => handleDeleteClick(s.id, `${s.fname} ${s.lname}`)}
                     className="text-xs text-red-400 hover:text-red-600 transition-colors"
-                  >
+                    >
                     Remove
-                  </button>
+                </button>
                 </td>
               </tr>
             ))}
@@ -161,6 +178,7 @@ function Students({ students, setStudents }) {
         </table>
       </div>
 
+     
       {/* Add Student Modal */}
       {showModal && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
@@ -233,6 +251,13 @@ function Students({ students, setStudents }) {
           </div>
         </div>
       )}
+      {confirmId && (
+  <ConfirmModal
+    message={`${confirmName} will be permanently removed from the system.`}
+    onConfirm={handleConfirmDelete}
+    onCancel={() => { setConfirmId(null); setConfirmName("") }}
+  />
+)}
     </div>
   )
 }

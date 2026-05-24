@@ -1,7 +1,7 @@
-import { students } from "../data/mockData"
+
 import StatCard from "../components/StatCard"
 
-function Dashboard() {
+function Dashboard({students}) {
   // Calculate stats from our data
   const totalStudents  = students.length
   const totalCollected = students.reduce((sum, s) => sum + s.feesPaid, 0)

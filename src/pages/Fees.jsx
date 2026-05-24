@@ -20,7 +20,7 @@ const avatarColors = [
 const getInitials    = (s) => `${s.fname[0]}${s.lname[0]}`.toUpperCase()
 const getAvatarColor = (s) => avatarColors[s.fname.charCodeAt(0) % avatarColors.length]
 
-function Fees({ students, setStudents }) {
+function Fees({ students, setStudents, showToast}) {
   const [search, setSearch]       = useState("")
   const [filter, setFilter]       = useState("all")
   const [showModal, setShowModal] = useState(false)
@@ -45,23 +45,26 @@ function Fees({ students, setStudents }) {
 
   // Record a payment
   const handleRecord = () => {
-    if (!amount || parseFloat(amount) <= 0) {
-      setError("Enter a valid amount")
-      return
-    }
-
-    setStudents(students.map(s => {
-      if (s.id === parseInt(selectedId)) {
-        const newPaid = Math.min(s.feesDue, s.feesPaid + parseFloat(amount))
-        return { ...s, feesPaid: newPaid }
-      }
-      return s
-    }))
-
-    setShowModal(false)
-    setAmount("")
-    setError("")
+  if (!amount || parseFloat(amount) <= 0) {
+    setError("Enter a valid amount")
+    return
   }
+
+  const student = students.find(s => s.id === parseInt(selectedId)) // 👈 find student first
+
+  setStudents(students.map(s => {
+    if (s.id === parseInt(selectedId)) {
+      const newPaid = Math.min(s.feesDue, s.feesPaid + parseFloat(amount))
+      return { ...s, feesPaid: newPaid }
+    }
+    return s
+  }))
+
+  showToast(`Payment recorded for ${student.fname} ${student.lname}`, "info") // 👈 then show toast
+  setShowModal(false)
+  setAmount("")
+  setError("")
+}
 
   return (
     <div>
