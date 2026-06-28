@@ -1,50 +1,61 @@
-const getFeeStatus = (s) => {
-  if (s.feesPaid >= s.feesDue) return "paid"
-  if (s.feesPaid > 0) return "partial"
-  return "unpaid"
-}
+import { useState, useEffect } from "react"
+import { getClassSummary } from "../api/students"
+import { generateClassReport } from "../utils/generateReport"
 
+function Classes() {
+  const [classes, setClasses] = useState([])
+  const [loading, setLoading] = useState(true)
 
-function Classes({ students }) {
-
-  // Group students by class
-  const classMap = students.reduce((acc, s) => {
-    if (!acc[s.cls]) {
-      acc[s.cls] = { students: [], collected: 0, due: 0 }
+  useEffect(() => {
+    const load = async () => {
+      const data = await getClassSummary()
+      setClasses(data)
+      setLoading(false)
     }
-    acc[s.cls].students.push(s)
-    acc[s.cls].collected += s.feesPaid
-    acc[s.cls].due       += s.feesDue
-    return acc
-  }, {})
+    load()
+  }, [])
 
-  // Sort classes alphabetically
-  const classes = Object.entries(classMap).sort()
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <p className="text-gray-400 text-sm">Loading classes...</p>
+      </div>
+    )
+  }
 
   return (
     <div>
       {/* Header */}
-      <div className="mb-6">
-        <h1 className="text-xl font-semibold text-gray-800">Classes</h1>
-        <p className="text-sm text-gray-400 mt-0.5">Fee collection summary per class</p>
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <h1 className="text-xl font-semibold text-gray-800">Classes</h1>
+          <p className="text-sm text-gray-400 mt-0.5">Fee collection summary per class — current term</p>
+        </div>
+        {classes.length > 0 && (
+          <button
+            onClick={() => generateClassReport(classes)}
+            className="bg-blue-500 hover:bg-blue-600 text-white text-sm px-4 py-2 rounded-lg transition-colors"
+          >
+            Export PDF
+          </button>
+        )}
       </div>
 
       {/* Class cards grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {classes.map(([className, data]) => {
-          const pct      = Math.round((data.collected / data.due) * 100)
-          const paid     = data.students.filter(s => getFeeStatus(s) === "paid").length
-          const partial  = data.students.filter(s => getFeeStatus(s) === "partial").length
-          const unpaid   = data.students.filter(s => getFeeStatus(s) === "unpaid").length
+        {classes.map((c) => {
+          const due       = parseInt(c.total_due)       || 0
+          const collected = parseInt(c.total_collected) || 0
+          const pct       = due > 0 ? Math.round((collected / due) * 100) : 0
 
           return (
-            <div key={className} className="bg-white rounded-xl border border-gray-200 p-5">
+            <div key={c.cls} className="bg-white rounded-xl border border-gray-200 p-5">
 
               {/* Class name + student count */}
               <div className="flex items-center justify-between mb-4">
-                <h2 className="text-base font-semibold text-gray-800">{className}</h2>
+                <h2 className="text-base font-semibold text-gray-800">{c.cls}</h2>
                 <span className="text-xs bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full font-medium">
-                  {data.students.length} student{data.students.length !== 1 ? "s" : ""}
+                  {c.student_count} student{c.student_count !== "1" ? "s" : ""}
                 </span>
               </div>
 
@@ -65,30 +76,14 @@ function Classes({ students }) {
               </div>
 
               {/* Collected vs outstanding */}
-              <div className="flex justify-between text-sm mb-4">
+              <div className="flex justify-between text-sm">
                 <div>
                   <p className="text-xs text-gray-400">Collected</p>
-                  <p className="font-semibold text-gray-800">GH₵{data.collected.toLocaleString()}</p>
+                  <p className="font-semibold text-gray-800">GH₵{collected.toLocaleString()}</p>
                 </div>
                 <div className="text-right">
                   <p className="text-xs text-gray-400">Outstanding</p>
-                  <p className="font-semibold text-gray-800">GH₵{(data.due - data.collected).toLocaleString()}</p>
-                </div>
-              </div>
-
-              {/* Status breakdown */}
-              <div className="flex gap-2 border-t border-gray-100 pt-3">
-                <div className="flex-1 text-center">
-                  <p className="text-base font-semibold text-green-600">{paid}</p>
-                  <p className="text-xs text-gray-400">Paid</p>
-                </div>
-                <div className="flex-1 text-center border-x border-gray-100">
-                  <p className="text-base font-semibold text-amber-500">{partial}</p>
-                  <p className="text-xs text-gray-400">Partial</p>
-                </div>
-                <div className="flex-1 text-center">
-                  <p className="text-base font-semibold text-red-500">{unpaid}</p>
-                  <p className="text-xs text-gray-400">Unpaid</p>
+                  <p className="font-semibold text-gray-800">GH₵{(due - collected).toLocaleString()}</p>
                 </div>
               </div>
 

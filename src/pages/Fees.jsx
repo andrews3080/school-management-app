@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { recordPayment } from "../api/students"
 
 const statusStyles = {
   paid:    "bg-green-50 text-green-700",
@@ -20,13 +21,16 @@ const avatarColors = [
 const getInitials    = (s) => `${s.fname[0]}${s.lname[0]}`.toUpperCase()
 const getAvatarColor = (s) => avatarColors[s.fname.charCodeAt(0) % avatarColors.length]
 
-function Fees({ students, setStudents, showToast}) {
+function Fees({ students, setStudents, showToast, user}) {
   const [search, setSearch]       = useState("")
   const [filter, setFilter]       = useState("all")
   const [showModal, setShowModal] = useState(false)
   const [selectedId, setSelectedId] = useState("")
   const [amount, setAmount]       = useState("")
   const [error, setError]         = useState("")
+  const isAdmin = user?.role === "admin"
+  //console.log("user:", user)        
+  //console.log("isAdmin:", isAdmin)
 
   // Filter students by search and status
   const filtered = students.filter(s => {
@@ -37,6 +41,7 @@ function Fees({ students, setStudents, showToast}) {
 
   // Open modal and preselect first student
   const openModal = () => {
+    if (!isAdmin) return
     setSelectedId(students[0]?.id || "")
     setAmount("")
     setError("")
@@ -44,23 +49,20 @@ function Fees({ students, setStudents, showToast}) {
   }
 
   // Record a payment
-  const handleRecord = () => {
+  const handleRecord = async () => {
   if (!amount || parseFloat(amount) <= 0) {
     setError("Enter a valid amount")
     return
   }
 
-  const student = students.find(s => s.id === parseInt(selectedId)) // 👈 find student first
+  const student = students.find(s => s.id === parseInt(selectedId))
+  const updated = await recordPayment(parseInt(selectedId), parseFloat(amount))
 
-  setStudents(students.map(s => {
-    if (s.id === parseInt(selectedId)) {
-      const newPaid = Math.min(s.feesDue, s.feesPaid + parseFloat(amount))
-      return { ...s, feesPaid: newPaid }
-    }
-    return s
-  }))
+  setStudents(students.map(s =>
+    s.id === parseInt(selectedId) ? { ...s, ...updated } : s
+  ))
 
-  showToast(`Payment recorded for ${student.fname} ${student.lname}`, "info") // 👈 then show toast
+  showToast(`Payment recorded for ${student.fname} ${student.lname}`, "info")
   setShowModal(false)
   setAmount("")
   setError("")
@@ -74,12 +76,14 @@ function Fees({ students, setStudents, showToast}) {
           <h1 className="text-xl font-semibold text-gray-800">Fees</h1>
           <p className="text-sm text-gray-400 mt-0.5">Track payments and outstanding balances</p>
         </div>
-        <button
-          onClick={openModal}
-          className="bg-blue-500 hover:bg-blue-600 text-white text-sm px-4 py-2 rounded-lg transition-colors"
-        >
-          + Record payment
-        </button>
+        {isAdmin && (
+          <button
+            onClick={openModal}
+            className="bg-blue-500 hover:bg-blue-600 text-white text-sm px-4 py-2 rounded-lg transition-colors"
+          >
+            + Record payment
+          </button>
+        )}
       </div>
 
       {/* Table card */}
@@ -168,7 +172,7 @@ function Fees({ students, setStudents, showToast}) {
       </div>
 
       {/* Record Payment Modal */}
-      {showModal && (
+      {showModal && showModal && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
           <div className="bg-white rounded-2xl border border-gray-200 p-6 w-[400px] max-w-[95vw]">
             <h2 className="text-base font-semibold text-gray-800 mb-5">Record fee payment</h2>

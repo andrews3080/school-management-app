@@ -1,5 +1,8 @@
 import { useState } from "react"
 import ConfirmModal from "../components/ConfirmModal"
+import { addStudent,updateStudent,deleteStudent } from "../api/students"
+import Modal from "../components/Modal"
+import Field from "../components/Field"
 
 // Avatar helpers
 const avatarColors = [
@@ -9,6 +12,7 @@ const avatarColors = [
 ]
 const getInitials   = (s) => `${s.fname[0]}${s.lname[0]}`.toUpperCase()
 const getAvatarColor = (s) => avatarColors[s.fname.charCodeAt(0) % avatarColors.length]
+
 
 const statusStyles = {
   paid:    "bg-green-50 text-green-700",
@@ -24,22 +28,30 @@ const getFeeStatus = (s) => {
 // Empty form state — we'll reuse this to reset the form
 const emptyForm = {
   fname: "", lname: "", cls: "Class 1",
-  gender: "Male", contact: "", feesDue: 600
+  gender: "Male", contact: ""
 }
 
-function Students({ students, setStudents, showToast }) {
+function Students({ students, setStudents, showToast , user}) {
     //console.log("Students prop: " ,students);
   const [search, setSearch]     = useState("")
   const [showModal, setShowModal] = useState(false)
   const [form, setForm]         = useState(emptyForm)
   const [errors, setErrors]     = useState({})
+  const [editId,setEditId] = useState(null)
   const [confirmId, setConfirmId] = useState(null)
   const [confirmName, setConfirmName] = useState("")
+  const [classFilter, setClassFilter] =useState("")
+  const isAdmin = user?.role === "admin"
+  //console.log("user:", user) 
+  //console.log("isAdmin:", isAdmin)
 
   // Filter students by search
-  const filtered = students.filter(s =>
-    `${s.fname} ${s.lname} ${s.cls}`.toLowerCase().includes(search.toLowerCase())
-  )
+ // Filter students by search and class
+  const filtered = students.filter(s => {
+    const matchSearch = `${s.fname} ${s.lname} ${s.cls}`.toLowerCase().includes(search.toLowerCase())
+    const matchClass  = !classFilter || s.cls === classFilter
+    return matchSearch && matchClass
+})
 
   // Handle any form input change
   const handleChange = (e) => {
@@ -53,33 +65,48 @@ function Students({ students, setStudents, showToast }) {
     if (!form.fname.trim())   newErrors.fname   = "First name is required"
     if (!form.lname.trim())   newErrors.lname   = "Last name is required"
     if (!form.contact.trim()) newErrors.contact = "Contact is required"
-    if (!form.feesDue || form.feesDue <= 0) newErrors.feesDue = "Enter a valid fee amount"
     return newErrors
   }
 
   // Add student
-  const handleAdd = () => {
-    const newErrors = validate()
-    if (Object.keys(newErrors).length > 0) {
-      setErrors(newErrors)
-      return
+      const handleAdd = async () => {
+      const newErrors = validate()
+      if (Object.keys(newErrors).length > 0) {
+        setErrors(newErrors)
+        return
+      }
+
+      if (editId) {
+        // Update existing student
+        const updated = await updateStudent(editId, {
+          fname:   form.fname.trim(),
+          lname:   form.lname.trim(),
+          cls:     form.cls,
+          gender:  form.gender,
+          contact: form.contact.trim(),
+          feesDue: parseInt(form.feesDue),
+        })
+        setStudents(students.map(s => s.id === editId ? { ...s, ...updated } : s))
+        showToast(`${form.fname} ${form.lname} updated successfully`, "info")
+      } else {
+        // Add new student
+        const newStudent = await addStudent({
+          fname:   form.fname.trim(),
+          lname:   form.lname.trim(),
+          cls:     form.cls,
+          gender:  form.gender,
+          contact: form.contact.trim(),
+        })
+
+        setStudents([...students, newStudent])
+        showToast(`${form.fname} ${form.lname} added successfully`)
+      }
+
+      setForm(emptyForm)
+      setErrors({})
+      setEditId(null)
+      setShowModal(false)
     }
-    const newStudent = {
-      id: students.length + 1,
-      fname:    form.fname.trim(),
-      lname:    form.lname.trim(),
-      cls:      form.cls,
-      gender:   form.gender,
-      contact:  form.contact.trim(),
-      feesDue:  parseInt(form.feesDue),
-      feesPaid: 0,
-    }
-    setStudents([...students, newStudent])
-    setForm(emptyForm)
-    setErrors({})
-    setShowModal(false)
-    showToast(`${form.fname} ${form.lname} added successfully`)
-  }
 
   // Delete student
   // Step 1 — open the confirm modal
@@ -89,11 +116,26 @@ const handleDeleteClick = (id, name) => {
 }
 
 // Step 2 — actually delete after confirmation
-const handleConfirmDelete = () => {
+const handleConfirmDelete = async () => {
+  await deleteStudent(confirmId)
   setStudents(students.filter(s => s.id !== confirmId))
   showToast(`${confirmName} removed successfully`, "error")
   setConfirmId(null)
   setConfirmName("")
+
+}
+
+const handleEdit = (s) => {
+  setEditId(s.id)
+  setForm({
+    fname:   s.fname,
+    lname:   s.lname,
+    cls:     s.cls,
+    gender:  s.gender,
+    contact: s.contact,
+    
+  })
+  setShowModal(true)
 }
 
   return (
@@ -102,29 +144,41 @@ const handleConfirmDelete = () => {
       
       {/* Header */}
       <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-xl font-semibold text-gray-800">Students</h1>
-          <p className="text-sm text-gray-400 mt-0.5">All enrolled students</p>
-        </div>
-        <button
-          onClick={() => setShowModal(true)}
-          className="bg-blue-500 hover:bg-blue-600 text-white text-sm px-4 py-2 rounded-lg transition-colors"
-        >
-          + Add student
-        </button>
+          <div>
+            <h1 className="text-xl font-semibold text-gray-800">Students</h1>
+            <p className="text-sm text-gray-400 mt-0.5">All enrolled students</p>
+          </div>
 
-      </div>
+          {isAdmin && (
+            <button onClick={() => setShowModal(true)} className="btn-primary">
+              + Add student
+            </button>
+          )}
+        </div>
 
       {/* Table card */}
       <div className="bg-white rounded-xl border border-gray-200 p-4">
         {/* Search */}
-        <input
-          type="text"
-          placeholder="Search by name or class..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm mb-4 focus:outline-none focus:ring-2 focus:ring-blue-300"
-        />
+       <div className="flex gap-3 mb-4">
+          <input
+            type="text"
+            placeholder="Search by name..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="input-base flex-1"
+          />
+          <select
+            value={classFilter}
+            onChange={(e) => setClassFilter(e.target.value)}
+            className="input-base"
+            style={{ width: "auto" }}
+          >
+            <option value="">All classes</option>
+            {["Class 1","Class 2","Class 3","Class 4","Class 5","Class 6"].map(c => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+        </div>
 
         {/* Table */}
         <table className="w-full text-sm">
@@ -165,12 +219,22 @@ const handleConfirmDelete = () => {
                   </span>
                 </td>
                 <td className="py-3 text-right">
-                  <button
-                    onClick={() => handleDeleteClick(s.id, `${s.fname} ${s.lname}`)}
-                    className="text-xs text-red-400 hover:text-red-600 transition-colors"
-                    >
-                    Remove
-                </button>
+                      {isAdmin && (
+                        <div className="flex items-center justify-end gap-3">
+                          <button
+                            onClick={() => handleEdit(s)}
+                            className="text-xs text-blue-400 hover:text-blue-600 transition-colors"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            onClick={() => handleDeleteClick(s.id, `${s.fname} ${s.lname}`)}
+                            className="text-xs text-red-400 hover:text-red-600 transition-colors"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      )}
                 </td>
               </tr>
             ))}
@@ -181,76 +245,73 @@ const handleConfirmDelete = () => {
      
       {/* Add Student Modal */}
       {showModal && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-          <div className="bg-white rounded-2xl border border-gray-200 p-6 w-[420px] max-w-[95vw]">
-            <h2 className="text-base font-semibold text-gray-800 mb-5">Add new student</h2>
+  <Modal
+    title={editId ? "Edit student" : "Add new student"}
+    subtitle={editId ? "Update the student's information" : "Enter the student's details below"}
+    onClose={() => { setShowModal(false); setForm(emptyForm); setErrors({}); setEditId(null) }}
+    width="440px"
+  >
+    <div className="grid grid-cols-2 gap-3">
+      <Field label="First name" error={errors.fname}>
+        <input
+          name="fname"
+          value={form.fname}
+          onChange={handleChange}
+          placeholder="Kofi"
+          className={`input-base ${errors.fname ? "input-error" : ""}`}
+        />
+      </Field>
+      <Field label="Last name" error={errors.lname}>
+        <input
+          name="lname"
+          value={form.lname}
+          onChange={handleChange}
+          placeholder="Mensah"
+          className={`input-base ${errors.lname ? "input-error" : ""}`}
+        />
+      </Field>
+    </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs text-gray-500 mb-1 block">First name</label>
-                <input name="fname" value={form.fname} onChange={handleChange}
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300"
-                  placeholder="Kofi" />
-                {errors.fname && <p className="text-xs text-red-500 mt-1">{errors.fname}</p>}
-              </div>
-              <div>
-                <label className="text-xs text-gray-500 mb-1 block">Last name</label>
-                <input name="lname" value={form.lname} onChange={handleChange}
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300"
-                  placeholder="Mensah" />
-                {errors.lname && <p className="text-xs text-red-500 mt-1">{errors.lname}</p>}
-              </div>
-            </div>
+    <div className="grid grid-cols-2 gap-3">
+      <Field label="Class">
+        <select name="cls" value={form.cls} onChange={handleChange} className="input-base">
+          {["Class 1","Class 2","Class 3","Class 4","Class 5","Class 6"].map(c => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Gender">
+        <select name="gender" value={form.gender} onChange={handleChange} className="input-base">
+          <option>Male</option>
+          <option>Female</option>
+        </select>
+      </Field>
+    </div>
 
-            <div className="grid grid-cols-2 gap-3 mt-3">
-              <div>
-                <label className="text-xs text-gray-500 mb-1 block">Class</label>
-                <select name="cls" value={form.cls} onChange={handleChange}
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300">
-                  {["Class 1","Class 2","Class 3","Class 4","Class 5","Class 6"].map(c => (
-                    <option key={c}>{c}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="text-xs text-gray-500 mb-1 block">Gender</label>
-                <select name="gender" value={form.gender} onChange={handleChange}
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300">
-                  <option>Male</option>
-                  <option>Female</option>
-                </select>
-              </div>
-            </div>
+    <Field label="Guardian contact" error={errors.contact}>
+      <input
+        name="contact"
+        value={form.contact}
+        onChange={handleChange}
+        placeholder="0244 000 000"
+        className={`input-base ${errors.contact ? "input-error" : ""}`}
+      />
+    </Field>
 
-            <div className="mt-3">
-              <label className="text-xs text-gray-500 mb-1 block">Guardian contact</label>
-              <input name="contact" value={form.contact} onChange={handleChange}
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300"
-                placeholder="0244 000 000" />
-              {errors.contact && <p className="text-xs text-red-500 mt-1">{errors.contact}</p>}
-            </div>
+    <div className="flex gap-2 justify-end mt-6 pt-4 border-t border-gray-100">
+      <button
+        onClick={() => { setShowModal(false); setForm(emptyForm); setErrors({}); setEditId(null) }}
+        className="btn-secondary"
+      >
+        Cancel
+      </button>
+      <button onClick={handleAdd} className="btn-primary">
+        {editId ? "Save changes" : "Add student"}
+      </button>
+    </div>
+  </Modal>
+)}
 
-            <div className="mt-3">
-              <label className="text-xs text-gray-500 mb-1 block">Term fees due (GH₵)</label>
-              <input name="feesDue" type="number" value={form.feesDue} onChange={handleChange}
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300"
-                placeholder="600" />
-              {errors.feesDue && <p className="text-xs text-red-500 mt-1">{errors.feesDue}</p>}
-            </div>
-
-            <div className="flex gap-2 justify-end mt-5">
-              <button onClick={() => { setShowModal(false); setForm(emptyForm); setErrors({}) }}
-                className="border border-gray-200 text-sm px-4 py-2 rounded-lg hover:bg-gray-50 transition-colors">
-                Cancel
-              </button>
-              <button onClick={handleAdd}
-                className="bg-blue-500 hover:bg-blue-600 text-white text-sm px-4 py-2 rounded-lg transition-colors">
-                Add student
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
       {confirmId && (
   <ConfirmModal
     message={`${confirmName} will be permanently removed from the system.`}
