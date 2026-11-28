@@ -1,5 +1,7 @@
 import { useState } from "react"
 import Field from "../components/Field"
+import { registerUser } from "../api/students"
+import { UserPlus } from "lucide-react"
 
 function Register({ onBack }) {
   const [form, setForm]       = useState({ name: "", email: "", password: "", confirmPassword: "", role: "teacher" })
@@ -27,17 +29,9 @@ function Register({ onBack }) {
     }
 
     setLoading(true)
-    const res = await fetch("http://localhost:3000/api/auth/register", {
-      method:  "POST",
-      headers: { "Content-Type": "application/json" },
-      body:    JSON.stringify({
-        name:     form.name,
-        email:    form.email,
-        password: form.password,
-        role:     form.role
-      })
-    })
-    const data = await res.json()
+    // registerUser (in src/api/students.js) adds the login token for us
+    // and returns { error } instead of crashing if the server is down
+    const data = await registerUser(form.name, form.email, form.password, form.role)
     setLoading(false)
 
     if (data.error) {
@@ -50,13 +44,19 @@ function Register({ onBack }) {
   }
 
   return (
-    <div className="min-h-screen bg-gray-100 flex items-center justify-center">
-      <div className="bg-white rounded-2xl border border-gray-200 p-8 w-[420px] max-w-[95vw]">
+    // App.jsx already draws the white pop-up box, so we only add padding here
+    <div className="p-6 sm:p-8">
+      <div>
 
         {/* Header */}
-        <div className="mb-6">
-          <h1 className="text-xl font-semibold text-gray-800">Create Account</h1>
-          <p className="text-sm text-gray-400 mt-1">Add a new user to EduTrack</p>
+        <div className="mb-6 flex items-start gap-3">
+          <div className="w-11 h-11 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center flex-shrink-0">
+            <UserPlus size={22} aria-hidden="true" />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold text-slate-800">Create Account</h1>
+            <p className="text-sm text-slate-500 mt-0.5">Add a new teacher or admin to EduTrack</p>
+          </div>
         </div>
 
         {/* Error */}
@@ -126,7 +126,7 @@ function Register({ onBack }) {
 
 <div className="flex gap-3 pt-2">
   <button onClick={onBack} className="btn-secondary flex-1">
-    Back to login
+    Close
   </button>
   <button onClick={handleSubmit} disabled={loading} className="btn-primary flex-1">
     {loading ? "Creating..." : "Create account"}

@@ -1,554 +1,887 @@
 import { useState, useEffect } from "react"
 import {
+  Wallet, ClipboardList, Settings2, HandCoins, Banknote, CircleAlert, Percent,
+  Plus, Search, SearchX, BookOpen, Award, CalendarRange, History, Pencil,
+} from "lucide-react"
+import YearsManager from "../components/YearsManager"
+import {
   getYears, getTerms, getSubjects,
   getTermFees, setupTermFees, recordTermPayment,
-  getTermAssessments, saveAssessment
+  getTermAssessments, saveAssessment,
 } from "../api/students"
-
 import Modal from "../components/Modal"
 import Field from "../components/Field"
+import StatCard from "../components/StatCard"
+import {
+  CLASSES, num, cedis, feeStatus, feeStatusStyles, initials, avatarColor,
+  teacherClasses, teacherSubjectsIn,
+} from "../utils/constants"
 
-const CLASSES = ["Class 1", "Class 2", "Class 3", "Class 4", "Class 5", "Class 6"]
-const statusStyles = {
-  paid:    "bg-green-50 text-green-700",
-  partial: "bg-amber-50 text-amber-700",
-  unpaid:  "bg-red-50 text-red-700",
+// Badge colors for grades A–F
+const gradeStyles = {
+  A: "bg-green-50 text-green-700 ring-green-600/20",
+  B: "bg-blue-50 text-blue-700 ring-blue-600/20",
+  C: "bg-amber-50 text-amber-700 ring-amber-600/20",
+  D: "bg-orange-50 text-orange-700 ring-orange-600/20",
+}
+const gradeStyle = (g) => gradeStyles[g] || "bg-red-50 text-red-700 ring-red-600/20"
+
+const emptyAssessForm = { studentId: "", subjectId: "", score: "", remarks: "" }
+
+// ─────────────────────────────────────────────
+// Small reusable pieces for this page
+// ─────────────────────────────────────────────
+
+// Search box + class filter row above each table
+// classOptions = which classes appear in the class filter
+function Toolbar({ search, setSearch, classFilter, setClassFilter, classOptions = CLASSES, children }) {
+  return (
+    <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col lg:flex-row gap-3">
+      <div className="relative flex-1">
+        <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" aria-hidden="true" />
+        <input
+          type="search"
+          placeholder="Search student..."
+          aria-label="Search student"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="input-base pl-10"
+        />
+      </div>
+      <select
+        value={classFilter}
+        onChange={(e) => setClassFilter(e.target.value)}
+        aria-label="Filter by class"
+        className="input-base lg:w-44"
+      >
+        <option value="">All classes</option>
+        {classOptions.map(c => <option key={c} value={c}>{c}</option>)}
+      </select>
+      {children}
+    </div>
+  )
 }
 
-const getFeeStatus = (f) => {
-  if (f.amount_paid >= f.amount_due) return "paid"
-  if (f.amount_paid > 0) return "partial"
-  return "unpaid"
+// Big friendly message when a table is empty
+function EmptyState({ icon: Icon = SearchX, title, text, action }) {
+  return (
+    <div className="px-5 py-16 text-center">
+      <Icon size={36} className="mx-auto text-slate-300 mb-3" aria-hidden="true" />
+      <p className="font-semibold text-slate-700">{title}</p>
+      {text && <p className="text-sm text-slate-500 mt-1">{text}</p>}
+      {action && <div className="mt-4">{action}</div>}
+    </div>
+  )
 }
 
+// Student name with colored initials circle
+function StudentCell({ person }) {
+  return (
+    <div className="flex items-center gap-3">
+      <div className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-semibold flex-shrink-0 ${avatarColor(person)}`}>
+        {initials(person)}
+      </div>
+      <span className="font-semibold text-slate-800 whitespace-nowrap">{person.fname} {person.lname}</span>
+    </div>
+  )
+}
 
+// Grey class tag, e.g. "Class 2"
+const ClassTag = ({ cls }) => (
+  <span className="inline-block text-xs font-semibold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg whitespace-nowrap">
+    {cls}
+  </span>
+)
 
-
-function Terms({ user, showToast }) {
+// ─────────────────────────────────────────────
+// Fees & Terms page
+// ─────────────────────────────────────────────
+// (For teachers this page is just "Assessments": no fees tab, and they only
+//  see/enter scores for the subjects they teach, in the classes they teach them.)
+function Terms({ user, students = [], showToast, onTermChanged }) {
   const isAdmin = user?.role === "admin"
 
-  const [classFilter, setClassFilter] = useState("")
-  const [feeSearch, setFeeSearch]     = useState("")
-  const [years, setYears]           = useState([])
-  const [terms, setTerms]           = useState([])
-  const [subjects, setSubjects]     = useState([])
+  // Which year / term / tab is selected (teachers only have the assessments tab)
+  const [years, setYears]               = useState([])
+  const [terms, setTerms]               = useState([])
+  const [subjects, setSubjects]         = useState([])
   const [selectedYear, setSelectedYear] = useState("")
   const [selectedTerm, setSelectedTerm] = useState("")
-  const [activeTab, setActiveTab]   = useState("fees")
-  const [fees, setFees]             = useState([])
+  const [activeTab, setActiveTab]       = useState(isAdmin ? "fees" : "assessments")
+  const [subjectFilter, setSubjectFilter] = useState("")
+
+  // Data for the selected term
+  const [fees, setFees]               = useState([])
   const [assessments, setAssessments] = useState([])
-  const [loading, setLoading]       = useState(false)
+  const [loading, setLoading]         = useState(false)
 
-   // Load fees and assessments when term changes
-  useEffect(() => {
-    if (!selectedTerm) return
-    loadTermData()
-  }, [selectedTerm, activeTab])
-  
-  const filteredFees = fees.filter(f => {
-    const matchSearch = `${f.fname} ${f.lname}`.toLowerCase().includes(feeSearch.toLowerCase())
-    const matchClass  = !classFilter || f.cls === classFilter
-    return matchSearch && matchClass
-  })
-const filteredAssessments = assessments.filter(a => {
-  const matchSearch = `${a.fname} ${a.lname}`.toLowerCase().includes(feeSearch.toLowerCase())
-  const matchClass  = !classFilter || a.cls === classFilter
-  return matchSearch && matchClass
-})
+  // Filters (shared by both tabs)
+  const [search, setSearch]             = useState("")
+  const [classFilter, setClassFilter]   = useState("")
+  const [statusFilter, setStatusFilter] = useState("")
 
-  // Fee payment modal
-  const [showFeeModal, setShowFeeModal]     = useState(false)
-  const [selectedFee, setSelectedFee]       = useState(null)
-  const [paymentAmount, setPaymentAmount]   = useState("")
+  // Record payment form
+  const [showFeeModal, setShowFeeModal]   = useState(false)
+  const [selectedFee, setSelectedFee]     = useState(null)
+  const [paymentAmount, setPaymentAmount] = useState("")
 
-  // Assessment modal
+  // Add assessment form
   const [showAssessModal, setShowAssessModal] = useState(false)
-  const [assessForm, setAssessForm] = useState({
-    studentId: "", subjectId: "", score: "", remarks: ""
-  })
+  const [assessForm, setAssessForm]           = useState(emptyAssessForm)
+  const [editingAssessment, setEditingAssessment] = useState(false)
 
-  // Setup fees modal
+  // Setup fees form (default GH₵600 per class)
   const [showSetupModal, setShowSetupModal] = useState(false)
-  const [classFees, setClassFees] = useState({
-  "Class 1": 600, "Class 2": 600, "Class 3": 600,
-  "Class 4": 600, "Class 5": 600, "Class 6": 600,
-  })
+  const [classFees, setClassFees] = useState(
+    Object.fromEntries(CLASSES.map(c => [c, 600]))
+  )
 
-  // Load years and subjects on mount
+  const [saving, setSaving] = useState(false)
+
+  // "Academic years" pop-up
+  const [showYears, setShowYears]       = useState(false)
+  const [yearsVersion, setYearsVersion] = useState(0)    // goes up after years/terms change → reload
+  const [jumpTo, setJumpTo]             = useState(null) // { yearId, termId } to show after a change
+
+  // ── 1. Load subjects once ──
   useEffect(() => {
-    const load = async () => {
-      const [y, s] = await Promise.all([getYears(), getSubjects()])
-      setYears(y)
-      setSubjects(s)
-      if (y.length > 0) {
-        setSelectedYear(y[0].id)
-      }
-    }
-    load()
+    getSubjects().then(setSubjects)
   }, [])
 
-  // Load terms when year changes
+  // ── 2. Load years (again after a change). Start on the CURRENT year. ──
   useEffect(() => {
-    if (!selectedYear) return
     const load = async () => {
-      const t = await getTerms(selectedYear)
-      setTerms(t)
-      const current = t.find(t => t.is_current) || t[0]
-      if (current) setSelectedTerm(current.id)
+      const y = await getYears()
+      setYears(y)
+      if (y.length === 0) return
+      const current = y.find(yr => yr.is_current) || y[0]
+      setSelectedYear(jumpTo?.yearId ?? current.id)
     }
     load()
-  }, [selectedYear])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [yearsVersion])
 
-  // Load fees and assessments when term changes
+  // ── 3. Load terms when the year changes (pick the current term) ──
+  useEffect(() => {
+    if (!selectedYear) return
+    // If the year changes again before this finishes, ignore this (older) answer
+    let outdated = false
+    const load = async () => {
+      const t = await getTerms(selectedYear)
+      if (outdated) return
+      setTerms(t)
+      const wanted  = jumpTo?.termId && t.find(term => term.id === jumpTo.termId)
+      const current = wanted || t.find(term => term.is_current) || t[0]
+      if (current) setSelectedTerm(current.id)
+      setJumpTo(null)
+    }
+    load()
+    return () => { outdated = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedYear, yearsVersion])
+
+  // Called by the "Academic years" pop-up after a year is added or the
+  // current term is switched: reload this page AND tell App.jsx (top bar,
+  // Dashboard, Students all use the current term).
+  const handleYearsChanged = (newCurrentTerm, createdYear) => {
+    if (newCurrentTerm) {
+      setJumpTo({ yearId: newCurrentTerm.academic_year_id, termId: newCurrentTerm.id })
+    } else if (createdYear) {
+      setJumpTo({ yearId: createdYear.id, termId: createdYear.terms?.[0]?.id })
+    }
+    setYearsVersion(v => v + 1)
+    onTermChanged?.()
+  }
+
+  // ── 4. Load fees (admins only) and assessments when the term changes ──
+  const loadTermData = async () => {
+    setLoading(true)
+    const [f, a] = await Promise.all([
+      isAdmin ? getTermFees(selectedTerm) : [],   // teachers get no fee information
+      getTermAssessments(selectedTerm),           // server only sends a teacher their subjects
+    ])
+    setFees(f)
+    setAssessments(a)
+    setLoading(false)
+  }
+
   useEffect(() => {
     if (!selectedTerm) return
     loadTermData()
-  }, [selectedTerm, activeTab])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedTerm])
 
-  const loadTermData = async () => {
-    setLoading(true)
-    try {
-      if (activeTab === "fees") {
-        const data = await getTermFees(selectedTerm)
-        setFees(data)
-      } else {
-        const data = await getTermAssessments(selectedTerm)
-        setAssessments(data)
-      }
-    } catch (error) {
-      showToast("Failed to load data", "error")
-    } finally {
-      setLoading(false)
-    }
+  const selectedTermObj = terms.find(t => t.id == selectedTerm)
+  const currentTermName = selectedTermObj?.name || ""
+  const selectedYearObj = years.find(y => y.id == selectedYear)
+  // Are we looking at a term that is NOT the current one? (shows a notice)
+  const viewingOtherTerm = selectedTermObj && !selectedTermObj.is_current
+
+  // ── Filtering ──
+  const matches = (row) =>
+    `${row.fname} ${row.lname}`.toLowerCase().includes(search.toLowerCase()) &&
+    (!classFilter || row.cls === classFilter)
+
+  const filteredFees = fees.filter(f => {
+    const status = feeStatus(f)
+    const matchStatus = !statusFilter
+      || status === statusFilter
+      || (statusFilter === "owing" && (status === "partial" || status === "unpaid"))
+    return matches(f) && matchStatus
+  })
+  const filteredAssessments = assessments.filter(a =>
+    matches(a) && (!subjectFilter || a.subject_id == subjectFilter)
+  )
+
+  // ── What this user may pick in the assessment form & filters ──
+  // Admin: every class and subject. Teacher: only what they teach.
+  const myClasses = isAdmin ? CLASSES : teacherClasses(user)
+  const mySubjectIds = isAdmin
+    ? subjects.map(s => s.id)
+    : [...new Set((user?.assignments || []).map(a => a.subject_id))]
+  const mySubjects = subjects.filter(s => mySubjectIds.includes(s.id))
+  const canEnterScores = isAdmin || mySubjectIds.length > 0
+
+  // Students the form can list (teachers: only their classes — the server
+  // already sends only those, this is just a safety net)
+  const formStudents = students.filter(s => myClasses.includes(s.cls))
+
+  // Subjects allowed for the student picked in the form
+  const formStudent = students.find(s => s.id == assessForm.studentId)
+  const formSubjects = !formStudent
+    ? []
+    : isAdmin
+      ? subjects
+      : teacherSubjectsIn(user, formStudent.cls).map(a => ({ id: a.subject_id, name: a.subject_name }))
+
+  // Open the assessment form — empty, or filled in to edit an existing score
+  const openAssessment = (a = null) => {
+    setAssessForm(a
+      ? { studentId: String(a.student_id), subjectId: String(a.subject_id), score: String(num(a.score)), remarks: a.remarks || "" }
+      : emptyAssessForm)
+    setEditingAssessment(!!a)
+    setShowAssessModal(true)
   }
 
-  // Record fee payment
+  // ── Totals for the summary cards ──
+  const totalDue       = fees.reduce((sum, f) => sum + num(f.amount_due), 0)
+  const totalCollected = fees.reduce((sum, f) => sum + num(f.amount_paid), 0)
+  const outstanding    = totalDue - totalCollected
+  const rate           = totalDue > 0 ? Math.round((totalCollected / totalDue) * 100) : 0
+  const avgScore       = assessments.length
+    ? Math.round(assessments.reduce((sum, a) => sum + num(a.score), 0) / assessments.length)
+    : 0
+
+  // ── Record payment ──
+  const openPayment = (fee = null) => {
+    setSelectedFee(fee)
+    setPaymentAmount("")
+    setShowFeeModal(true)
+  }
+
+  const balanceOf = (f) => (f ? num(f.amount_due) - num(f.amount_paid) : 0)
+
   const handleRecordPayment = async () => {
-    if (!paymentAmount || parseFloat(paymentAmount) <= 0) {
+    const amount = Number(paymentAmount)
+    if (!selectedFee) {
+      showToast("Select a student", "error")
+      return
+    }
+    if (!amount || amount <= 0) {
       showToast("Enter a valid amount", "error")
       return
     }
-    await recordTermPayment(selectedTerm, selectedFee.student_id, parseFloat(paymentAmount))
-    showToast(`Payment recorded for ${selectedFee.fname} ${selectedFee.lname}`, "info")
+    // Fees are stored as whole cedis in the database
+    if (!Number.isInteger(amount)) {
+      showToast("Enter a whole amount in cedis (no pesewas)", "error")
+      return
+    }
+    if (amount > balanceOf(selectedFee)) {
+      showToast(`Amount is more than the balance of ${cedis(balanceOf(selectedFee))}`, "error")
+      return
+    }
+
+    setSaving(true)
+    const res = await recordTermPayment(selectedTerm, selectedFee.student_id, amount)
+    setSaving(false)
+    // If the server said no, show why and keep the payment form open
+    if (res.error) {
+      showToast(res.error, "error")
+      return
+    }
+    showToast(`${cedis(amount)} recorded for ${selectedFee.fname} ${selectedFee.lname}`)
     setShowFeeModal(false)
-    setPaymentAmount("")
     loadTermData()
   }
 
-  // Save assessment
+  // ── Save assessment ──
   const handleSaveAssessment = async () => {
-    if (!assessForm.studentId || !assessForm.subjectId || !assessForm.score) {
+    if (!assessForm.studentId || !assessForm.subjectId || assessForm.score === "") {
       showToast("Please fill in all fields", "error")
       return
     }
-    if (parseFloat(assessForm.score) < 0 || parseFloat(assessForm.score) > 100) {
+    const score = parseFloat(assessForm.score)
+    if (score < 0 || score > 100) {
       showToast("Score must be between 0 and 100", "error")
       return
     }
-    await saveAssessment(selectedTerm, {
-      studentId:  parseInt(assessForm.studentId),
-      subjectId:  parseInt(assessForm.subjectId),
-      score:      parseFloat(assessForm.score),
-      remarks:    assessForm.remarks
+    setSaving(true)
+    const res = await saveAssessment(selectedTerm, {
+      studentId: parseInt(assessForm.studentId),
+      subjectId: parseInt(assessForm.subjectId),
+      score,
+      remarks:   assessForm.remarks,
     })
-    showToast("Assessment saved successfully")
+    setSaving(false)
+    // If the server said no, show why and keep the assessment form open
+    if (res.error) {
+      showToast(res.error, "error")
+      return
+    }
+    showToast(editingAssessment ? "Score updated" : "Score saved")
     setShowAssessModal(false)
-    setAssessForm({ studentId: "", subjectId: "", score: "", remarks: "" })
+    setAssessForm(emptyAssessForm)
     loadTermData()
   }
 
-  // Setup term fees
+  // ── Setup term fees ──
   const handleSetupFees = async () => {
-  await setupTermFees(selectedTerm, classFees)
-  showToast("Term fees set up successfully")
-  setShowSetupModal(false)
-  loadTermData()
-  }
-
-  const gradeColor = (grade) => {
-    if (grade === "A") return "bg-green-50 text-green-700"
-    if (grade === "B") return "bg-blue-50 text-blue-700"
-    if (grade === "C") return "bg-amber-50 text-amber-700"
-    if (grade === "D") return "bg-orange-50 text-orange-700"
-    return "bg-red-50 text-red-700"
+    setSaving(true)
+    const res = await setupTermFees(selectedTerm, classFees)
+    setSaving(false)
+    // If the server said no, show why and keep the setup form open
+    if (res.error) {
+      showToast(res.error, "error")
+      return
+    }
+    showToast("Term fees set up successfully")
+    setShowSetupModal(false)
+    loadTermData()
   }
 
   return (
-    <div>
-      {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+    <div className="space-y-6">
+
+      {/* ── Page header + year/term pickers ── */}
+      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-gray-800">Academic Terms</h1>
-          <p className="text-sm text-gray-400 mt-0.5">Fees and assessments per term</p>
+          <h1 className="text-2xl font-semibold text-slate-900">{isAdmin ? "Fees & Terms" : "Assessments"}</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            {isAdmin ? "Fee collection and assessments for each term" : "Enter and update scores for the subjects you teach"}
+          </p>
         </div>
 
-        {/* Year + Term selectors */}
-        <div className="flex gap-3">
-          <select
-            value={selectedYear}
-            onChange={(e) => setSelectedYear(e.target.value)}
-            className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300"
-          >
-            {years.map(y => (
-              <option key={y.id} value={y.id}>{y.year}</option>
-            ))}
-          </select>
-          <select
-            value={selectedTerm}
-            onChange={(e) => setSelectedTerm(e.target.value)}
-            className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300"
-          >
-            {terms.map(t => (
-              <option key={t.id} value={t.id}>
-                {t.name} {t.is_current ? "(Current)" : ""}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* Tabs */}
-      <div className="flex gap-1 bg-gray-100 p-1 rounded-xl mb-6 w-fit">
-        {["fees", "assessments"].map(tab => (
-          <button
-            key={tab}
-            onClick={() => setActiveTab(tab)}
-            className={`px-5 py-2 rounded-lg text-sm font-medium transition-all capitalize ${
-              activeTab === tab
-                ? "bg-white text-gray-800 shadow-sm"
-                : "text-gray-500 hover:text-gray-700"
-            }`}
-          >
-            {tab}
-          </button>
-        ))}
-      </div>
-
-      {/* FEES TAB */}
-      {activeTab === "fees" && (
-        <div className="bg-white rounded-xl border border-gray-200 p-4">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-sm font-semibold text-gray-700">
-              Fee Collection — {terms.find(t => t.id == selectedTerm)?.name}
-            </h2>
-            {isAdmin && (
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setShowSetupModal(true)}
-                  className="border border-gray-200 text-sm px-3 py-1.5 rounded-lg hover:bg-gray-50 transition-colors"
-                >
-                  Setup fees
-                </button>
-                <button
-                  onClick={() => setShowFeeModal(true)}
-                  className="bg-blue-500 hover:bg-blue-600 text-white text-sm px-3 py-1.5 rounded-lg transition-colors"
-                >
-                  + Record payment
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="flex gap-3 mb-4">
-            <input
-              type="text"
-              placeholder="Search student..."
-              value={feeSearch}
-              onChange={(e) => setFeeSearch(e.target.value)}
-              className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300"
-            />
+        <div className="flex flex-wrap gap-3">
+          <label className="flex-1 lg:flex-none">
+            <span className="sr-only">Academic year</span>
             <select
-              value={classFilter}
-              onChange={(e) => setClassFilter(e.target.value)}
-              className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300"
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(e.target.value)}
+              className="input-base lg:w-48"
             >
-              <option value="">All classes</option>
-              {["Class 1","Class 2","Class 3","Class 4","Class 5","Class 6"].map(c => (
-                <option key={c} value={c}>{c}</option>
+              {years.map(y => (
+                <option key={y.id} value={y.id}>
+                  {y.year}{y.is_current ? " (Current)" : ""}
+                </option>
               ))}
             </select>
+          </label>
+          <label className="flex-1 lg:flex-none">
+            <span className="sr-only">Term</span>
+            <select
+              value={selectedTerm}
+              onChange={(e) => setSelectedTerm(e.target.value)}
+              className="input-base lg:w-48"
+            >
+              {terms.map(t => (
+                <option key={t.id} value={t.id}>
+                  {t.name}{t.is_current ? " (Current)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* Manage years — admins only */}
+          {isAdmin && (
+            <button onClick={() => setShowYears(true)} className="btn-secondary w-full sm:w-auto">
+              <CalendarRange size={17} aria-hidden="true" /> Academic years
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Notice when looking at a past (or future) term */}
+      {viewingOtherTerm && (
+        <div role="status" className="flex flex-col sm:flex-row sm:items-center gap-3 px-4 py-3 rounded-xl bg-amber-50 ring-1 ring-amber-200 text-sm text-amber-900">
+          <History size={18} className="flex-shrink-0 text-amber-600" aria-hidden="true" />
+          <p className="flex-1">
+            You're viewing <span className="font-semibold">{currentTermName} · {selectedYearObj?.year}</span>,
+            which is not the current term.
+          </p>
+          <button
+            onClick={() => setYearsVersion(v => v + 1)}
+            className="font-semibold text-amber-800 hover:text-amber-950 underline underline-offset-2 self-start sm:self-auto"
+          >
+            Go to current term
+          </button>
+        </div>
+      )}
+
+      {/* ── Tabs (admins only — teachers just have assessments) ── */}
+      {isAdmin && <div className="flex gap-1 p-1 bg-slate-200/60 rounded-xl w-full sm:w-fit" role="tablist">
+        {[
+          { id: "fees",        label: "Fees",        icon: Wallet },
+          { id: "assessments", label: "Assessments", icon: ClipboardList },
+        ].map(tab => (
+          <button
+            key={tab.id}
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            onClick={() => { setActiveTab(tab.id); setStatusFilter("") }}
+            className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-2 rounded-lg text-sm font-semibold transition-all duration-150
+              ${activeTab === tab.id
+                ? "bg-white text-slate-900 shadow-sm"
+                : "text-slate-500 hover:text-slate-700"}`}
+          >
+            <tab.icon size={17} aria-hidden="true" />
+            {tab.label}
+          </button>
+        ))}
+      </div>}
+
+      {/* ═════════════ FEES TAB (admins only) ═════════════ */}
+      {isAdmin && activeTab === "fees" && (
+        <>
+          {/* Summary cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <StatCard label="Total due"      value={cedis(totalDue)}       sub={`${fees.length} students`}     icon={Banknote}    tone="blue" />
+            <StatCard label="Collected"      value={cedis(totalCollected)} sub={currentTermName}               icon={HandCoins}   tone="green" />
+            <StatCard label="Outstanding"    value={cedis(outstanding)}    sub="Still to be paid"              icon={CircleAlert} tone="amber"
+              onClick={() => setStatusFilter("owing")} />
+            <StatCard label="Collection rate" value={`${rate}%`}           sub="Of total fees"                 icon={Percent}     tone="violet" />
           </div>
 
-          {loading ? (
-            <p className="text-center text-gray-400 text-sm py-8">Loading...</p>
-          ) : filteredFees.length === 0 ? (
-            <div className="text-center py-12">
-              <p className="text-gray-400 text-sm">No fee records for this term yet.</p>
+          <section className="card overflow-hidden">
+            {/* Card header with actions */}
+            <div className="px-5 pt-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-800">Fee collection</h2>
+                <p className="text-sm text-slate-500">{currentTermName}</p>
+              </div>
               {isAdmin && (
-                <button
-                  onClick={() => setShowSetupModal(true)}
-                  className="mt-3 text-blue-500 text-sm hover:text-blue-600"
-                >
-                  Click here to set up fees for this term →
+                <div className="flex gap-2">
+                  <button onClick={() => setShowSetupModal(true)} className="btn-secondary">
+                    <Settings2 size={17} aria-hidden="true" /> Setup fees
+                  </button>
+                  <button onClick={() => openPayment()} className="btn-primary">
+                    <Plus size={17} aria-hidden="true" /> Record payment
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <Toolbar search={search} setSearch={setSearch} classFilter={classFilter} setClassFilter={setClassFilter}>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                aria-label="Filter by status"
+                className="input-base lg:w-40"
+              >
+                <option value="">All statuses</option>
+                <option value="owing">Still owing</option>
+                <option value="paid">Paid</option>
+                <option value="partial">Partial</option>
+                <option value="unpaid">Unpaid</option>
+              </select>
+            </Toolbar>
+
+            {loading ? (
+              <p className="text-center text-slate-500 text-sm py-16">Loading...</p>
+            ) : fees.length === 0 ? (
+              <EmptyState
+                icon={Wallet}
+                title="No fee records for this term yet"
+                text="Set the fee for each class to create a record for every student."
+                action={isAdmin && (
+                  <button onClick={() => setShowSetupModal(true)} className="btn-primary">
+                    <Settings2 size={17} aria-hidden="true" /> Set up fees
+                  </button>
+                )}
+              />
+            ) : filteredFees.length === 0 ? (
+              <EmptyState title="No matching students" text="Try a different search or filter." />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 bg-slate-50/80">
+                      <th className="px-5 py-3">Student</th>
+                      <th className="px-5 py-3">Class</th>
+                      <th className="px-5 py-3 text-right">Due</th>
+                      <th className="px-5 py-3">Paid</th>
+                      <th className="px-5 py-3 text-right">Balance</th>
+                      <th className="px-5 py-3">Status</th>
+                      {isAdmin && <th className="px-5 py-3"><span className="sr-only">Actions</span></th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredFees.map(f => {
+                      const due     = num(f.amount_due)
+                      const paid    = num(f.amount_paid)
+                      const balance = due - paid
+                      const pct     = due > 0 ? Math.min(100, Math.round((paid / due) * 100)) : 0
+                      const status  = feeStatus(f)
+                      return (
+                        <tr key={f.id} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="px-5 py-3.5"><StudentCell person={f} /></td>
+                          <td className="px-5 py-3.5"><ClassTag cls={f.cls} /></td>
+                          <td className="px-5 py-3.5 text-right text-slate-700 tabular-nums">{cedis(due)}</td>
+                          <td className="px-5 py-3.5 min-w-36">
+                            <p className="text-slate-700 tabular-nums">{cedis(paid)}</p>
+                            <div className="h-1.5 w-28 bg-slate-100 rounded-full mt-1.5 overflow-hidden" aria-hidden="true">
+                              <div
+                                className={`h-full rounded-full ${status === "paid" ? "bg-green-500" : status === "partial" ? "bg-amber-500" : "bg-red-400"}`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </td>
+                          <td className={`px-5 py-3.5 text-right font-semibold tabular-nums ${balance > 0 ? "text-red-600" : "text-slate-400"}`}>
+                            {cedis(balance)}
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ring-1 ring-inset whitespace-nowrap ${feeStatusStyles[status].cls}`}>
+                              {feeStatusStyles[status].label}
+                            </span>
+                          </td>
+                          {isAdmin && (
+                            <td className="px-5 py-3.5 text-right">
+                              {balance > 0 && (
+                                <button
+                                  onClick={() => openPayment(f)}
+                                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-600 hover:text-brand-700 hover:bg-brand-50 px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap"
+                                >
+                                  <HandCoins size={16} aria-hidden="true" /> Pay
+                                </button>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+
+      {/* ═════════════ ASSESSMENTS TAB ═════════════ */}
+      {activeTab === "assessments" && (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <StatCard label={isAdmin ? "Assessments recorded" : "Scores entered"} value={assessments.length} sub={currentTermName} icon={ClipboardList} tone="blue" />
+            <StatCard label="Average score" value={assessments.length ? `${avgScore}%` : "—"} sub={isAdmin ? "Across all subjects" : "Across your subjects"} icon={Award} tone="violet" />
+            <StatCard label={isAdmin ? "Subjects" : "My subjects"} value={mySubjects.length}
+              sub={isAdmin ? "Offered this term" : mySubjects.map(s => s.name).join(", ")} icon={BookOpen} tone="teal" />
+          </div>
+
+          {/* Teacher with no subjects assigned */}
+          {!canEnterScores && (
+            <div role="status" className="flex items-start gap-3 px-4 py-3 rounded-xl bg-blue-50 ring-1 ring-blue-200 text-sm text-blue-900">
+              <BookOpen size={18} className="flex-shrink-0 mt-px text-blue-600" aria-hidden="true" />
+              You haven't been assigned any subjects yet. Ask your administrator to assign the subjects and classes you teach.
+            </div>
+          )}
+
+          <section className="card overflow-hidden">
+            <div className="px-5 pt-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-800">Assessments</h2>
+                <p className="text-sm text-slate-500">{currentTermName}</p>
+              </div>
+              {canEnterScores && (
+                <button onClick={() => openAssessment()} className="btn-primary self-start sm:self-auto">
+                  <Plus size={17} aria-hidden="true" /> {isAdmin ? "Add assessment" : "Add score"}
                 </button>
               )}
             </div>
-          ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-xs text-gray-400 border-b border-gray-100">
-                  <th className="pb-2 font-medium">Student</th>
-                  <th className="pb-2 font-medium">Class</th>
-                  <th className="pb-2 font-medium">Amount Due</th>
-                  <th className="pb-2 font-medium">Paid</th>
-                  <th className="pb-2 font-medium">Balance</th>
-                  <th className="pb-2 font-medium">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredFees.map(f => (
-                  <tr key={f.id} className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
-                    <td className="py-3">{f.fname} {f.lname}</td>
-                    <td className="py-3 text-gray-500">{f.cls}</td>
-                    <td className="py-3">GH₵{f.amount_due.toLocaleString()}</td>
-                    <td className="py-3">
-                      GH₵{f.amount_paid.toLocaleString()}
-                      <div className="w-20 h-1.5 bg-gray-100 rounded-full mt-1 overflow-hidden">
-                        <div
-                          className="h-full bg-blue-400 rounded-full"
-                          style={{ width: `${Math.round(f.amount_paid / f.amount_due * 100)}%` }}
-                        />
-                      </div>
-                    </td>
-                    <td className="py-3">GH₵{(f.amount_due - f.amount_paid).toLocaleString()}</td>
-                    <td className="py-3">
-                      <span className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${statusStyles[getFeeStatus(f)]}`}>
-                        {getFeeStatus(f)}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
+
+            <Toolbar search={search} setSearch={setSearch} classFilter={classFilter} setClassFilter={setClassFilter} classOptions={myClasses}>
+              {/* Subject filter */}
+              <select
+                value={subjectFilter}
+                onChange={(e) => setSubjectFilter(e.target.value)}
+                aria-label="Filter by subject"
+                className="input-base lg:w-52"
+              >
+                <option value="">All subjects</option>
+                {mySubjects.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </Toolbar>
+
+            {loading ? (
+              <p className="text-center text-slate-500 text-sm py-16">Loading...</p>
+            ) : assessments.length === 0 ? (
+              <EmptyState
+                icon={ClipboardList}
+                title="No assessments recorded for this term yet"
+                action={canEnterScores && (
+                  <button onClick={() => openAssessment()} className="btn-primary">
+                    <Plus size={17} aria-hidden="true" /> Add the first one
+                  </button>
+                )}
+              />
+            ) : filteredAssessments.length === 0 ? (
+              <EmptyState title="No matching students" text="Try a different search or filter." />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 bg-slate-50/80">
+                      <th className="px-5 py-3">Student</th>
+                      <th className="px-5 py-3">Class</th>
+                      <th className="px-5 py-3">Subject</th>
+                      <th className="px-5 py-3">Score</th>
+                      <th className="px-5 py-3">Grade</th>
+                      <th className="px-5 py-3 hidden md:table-cell">Remarks</th>
+                      {canEnterScores && <th className="px-5 py-3"><span className="sr-only">Actions</span></th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredAssessments.map(a => (
+                      <tr key={a.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="px-5 py-3.5"><StudentCell person={a} /></td>
+                        <td className="px-5 py-3.5"><ClassTag cls={a.cls} /></td>
+                        <td className="px-5 py-3.5 text-slate-700 whitespace-nowrap">{a.subject_name}</td>
+                        <td className="px-5 py-3.5 min-w-32">
+                          <p className="font-semibold text-slate-800 tabular-nums">{num(a.score)}%</p>
+                          <div className="h-1.5 w-24 bg-slate-100 rounded-full mt-1.5 overflow-hidden" aria-hidden="true">
+                            <div className="h-full bg-brand-600 rounded-full" style={{ width: `${Math.min(100, num(a.score))}%` }} />
+                          </div>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <span className={`inline-flex w-8 h-8 items-center justify-center text-sm font-bold rounded-lg ring-1 ring-inset ${gradeStyle(a.grade)}`}>
+                            {a.grade}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3.5 text-slate-500 hidden md:table-cell">{a.remarks || "—"}</td>
+                        {canEnterScores && (
+                          <td className="px-5 py-3.5 text-right">
+                            <button
+                              onClick={() => openAssessment(a)}
+                              aria-label={`Edit ${a.subject_name} score for ${a.fname} ${a.lname}`}
+                              title="Edit score"
+                              className="p-2 rounded-lg text-slate-500 hover:text-brand-600 hover:bg-brand-50 transition-colors"
+                            >
+                              <Pencil size={17} />
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
       )}
 
-      
+      {/* ═════════════ POP-UP FORMS ═════════════ */}
 
-      {/* ASSESSMENTS TAB */}
-      {activeTab === "assessments" && (
-        <div className="bg-white rounded-xl border border-gray-200 p-4">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-sm font-semibold text-gray-700">
-              Assessments — {terms.find(t => t.id == selectedTerm)?.name}
-            </h2>
-            {isAdmin && (
-              <button
-                onClick={() => setShowAssessModal(true)}
-                className="bg-blue-500 hover:bg-blue-600 text-white text-sm px-3 py-1.5 rounded-lg transition-colors"
-              >
-                + Add assessment
-              </button>
-            )}
+      {/* Academic years manager */}
+      {showYears && (
+        <YearsManager
+          onClose={() => setShowYears(false)}
+          onChanged={handleYearsChanged}
+          showToast={showToast}
+        />
+      )}
+
+      {/* Setup fees */}
+      {showSetupModal && (
+        <Modal
+          title="Set up term fees"
+          subtitle={`Fee per class for ${currentTermName}. Every student gets their class's fee.`}
+          onClose={() => setShowSetupModal(false)}
+          width="480px"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {CLASSES.map(cls => (
+              <label key={cls} className="block">
+                <span className="text-sm font-medium text-slate-700 mb-1.5 block">{cls}</span>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 text-sm font-medium">GH₵</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={classFees[cls]}
+                    onChange={(e) => setClassFees({ ...classFees, [cls]: parseInt(e.target.value) || 0 })}
+                    className="input-base pl-12 tabular-nums"
+                  />
+                </div>
+              </label>
+            ))}
           </div>
 
-          <div className="flex gap-3 mb-4">
-          <input
-            type="text"
-            placeholder="Search student..."
-            value={feeSearch}
-            onChange={(e) => setFeeSearch(e.target.value)}
-            className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300"
-          />
-          <select
-            value={classFilter}
-            onChange={(e) => setClassFilter(e.target.value)}
-            className="border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300"
-          >
-            <option value="">All classes</option>
-            {["Class 1","Class 2","Class 3","Class 4","Class 5","Class 6"].map(c => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
-        </div>
-
-          {loading ? (
-            <p className="text-center text-gray-400 text-sm py-8">Loading...</p>
-          ) : filteredAssessments.length === 0 ? (
-            <div className="text-center py-12">
-              <p className="text-gray-400 text-sm">No assessments recorded for this term yet.</p>
-            </div>
-          ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-xs text-gray-400 border-b border-gray-100">
-                  <th className="pb-2 font-medium">Student</th>
-                  <th className="pb-2 font-medium">Class</th>
-                  <th className="pb-2 font-medium">Subject</th>
-                  <th className="pb-2 font-medium">Score</th>
-                  <th className="pb-2 font-medium">Grade</th>
-                  <th className="pb-2 font-medium">Remarks</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredAssessments.map(a => (
-                  <tr key={a.id} className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
-                    <td className="py-3">{a.fname} {a.lname}</td>
-                    <td className="py-3 text-gray-500">{a.cls}</td>
-                    <td className="py-3 text-gray-500">{a.subject_name}</td>
-                    <td className="py-3">{a.score}%</td>
-                    <td className="py-3">
-                      <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${gradeColor(a.grade)}`}>
-                        {a.grade}
-                      </span>
-                    </td>
-                    <td className="py-3 text-gray-400">{a.remarks || "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
+          <div className="flex gap-2 justify-end mt-6 pt-4 border-t border-slate-100">
+            <button onClick={() => setShowSetupModal(false)} className="btn-secondary">Cancel</button>
+            <button onClick={handleSetupFees} disabled={saving} className="btn-primary">
+              {saving ? "Saving..." : "Save fees"}
+            </button>
+          </div>
+        </Modal>
       )}
 
-      {/* Setup Fees Modal */}
-  {showSetupModal && (
-  <Modal
-    title="Setup term fees"
-    subtitle="Set the fee amount for each class — students will be assigned their class fee"
-    onClose={() => setShowSetupModal(false)}
-    width="440px"
-  >
-    <div className="space-y-3">
-      {CLASSES.map(cls => (
-        <div key={cls} className="flex items-center gap-3">
-          <label className="text-sm text-gray-600 w-20 flex-shrink-0">{cls}</label>
-          <div className="relative flex-1">
-            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 text-sm">GH₵</span>
+      {/* Record payment */}
+      {showFeeModal && (
+        <Modal
+          title="Record payment"
+          subtitle="Select a student and enter the amount received"
+          onClose={() => setShowFeeModal(false)}
+          width="440px"
+        >
+          <Field label="Student">
+            <select
+              value={selectedFee?.student_id || ""}
+              onChange={(e) => setSelectedFee(fees.find(f => f.student_id == e.target.value) || null)}
+              className="input-base"
+            >
+              <option value="">Select student</option>
+              {/* Only students who still owe something */}
+              {fees.filter(f => balanceOf(f) > 0).map(f => (
+                <option key={f.student_id} value={f.student_id}>
+                  {f.fname} {f.lname} ({f.cls})
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          {/* Due / paid / balance summary for the chosen student */}
+          {selectedFee && (
+            <div className="grid grid-cols-3 gap-2 mb-4 p-3 bg-slate-50 rounded-xl text-center">
+              <div>
+                <p className="text-xs text-slate-500">Due</p>
+                <p className="font-semibold text-slate-800 tabular-nums">{cedis(selectedFee.amount_due)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500">Paid</p>
+                <p className="font-semibold text-slate-800 tabular-nums">{cedis(selectedFee.amount_paid)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500">Balance</p>
+                <p className="font-semibold text-red-600 tabular-nums">{cedis(balanceOf(selectedFee))}</p>
+              </div>
+            </div>
+          )}
+
+          <Field label="Amount received">
+            <div className="relative">
+              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 text-sm font-medium">GH₵</span>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                value={paymentAmount}
+                onChange={(e) => setPaymentAmount(e.target.value)}
+                placeholder="250"
+                className="input-base pl-12 tabular-nums"
+              />
+            </div>
+          </Field>
+
+          {/* Shortcut: fill in the full balance */}
+          {selectedFee && balanceOf(selectedFee) > 0 && (
+            <button
+              onClick={() => setPaymentAmount(String(balanceOf(selectedFee)))}
+              className="-mt-2 mb-2 text-sm font-semibold text-brand-600 hover:text-brand-700"
+            >
+              Pay full balance ({cedis(balanceOf(selectedFee))})
+            </button>
+          )}
+
+          <div className="flex gap-2 justify-end mt-4 pt-4 border-t border-slate-100">
+            <button onClick={() => setShowFeeModal(false)} className="btn-secondary">Cancel</button>
+            <button onClick={handleRecordPayment} disabled={saving} className="btn-primary">
+              {saving ? "Saving..." : "Record payment"}
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {/* Add / edit a score */}
+      {showAssessModal && (
+        <Modal
+          title={editingAssessment ? "Edit score" : isAdmin ? "Add assessment" : "Add score"}
+          subtitle={`${editingAssessment ? "Update" : "Record"} a subject score for ${currentTermName}`}
+          onClose={() => setShowAssessModal(false)}
+          width="460px"
+        >
+          {/* When editing, student and subject are fixed (only score/remarks change) */}
+          <Field label="Student">
+            <select
+              value={assessForm.studentId}
+              disabled={editingAssessment}
+              onChange={(e) => {
+                // A different student may be in a class where this teacher
+                // teaches other subjects, so clear the subject choice
+                setAssessForm({ ...assessForm, studentId: e.target.value, subjectId: "" })
+              }}
+              className="input-base disabled:bg-slate-50 disabled:text-slate-500"
+            >
+              <option value="">Select student</option>
+              {formStudents.map(s => (
+                <option key={s.id} value={s.id}>
+                  {s.fname} {s.lname} ({s.cls})
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <Field label="Subject">
+            <select
+              value={assessForm.subjectId}
+              disabled={editingAssessment || !formStudent}
+              onChange={(e) => setAssessForm({ ...assessForm, subjectId: e.target.value })}
+              className="input-base disabled:bg-slate-50 disabled:text-slate-500"
+            >
+              <option value="">{formStudent ? "Select subject" : "Select a student first"}</option>
+              {formSubjects.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </Field>
+
+          <Field label="Score (0 – 100)">
             <input
               type="number"
-              value={classFees[cls]}
-              onChange={(e) => setClassFees({ ...classFees, [cls]: parseInt(e.target.value) || 0 })}
-              className="input-base pl-11"
+              min="0"
+              max="100"
+              value={assessForm.score}
+              onChange={(e) => setAssessForm({ ...assessForm, score: e.target.value })}
+              placeholder="75"
+              className="input-base tabular-nums"
             />
+          </Field>
+
+          <Field label="Remarks (optional)">
+            <input
+              type="text"
+              value={assessForm.remarks}
+              onChange={(e) => setAssessForm({ ...assessForm, remarks: e.target.value })}
+              placeholder="Good performance"
+              className="input-base"
+            />
+          </Field>
+
+          <div className="flex gap-2 justify-end mt-2 pt-4 border-t border-slate-100">
+            <button onClick={() => setShowAssessModal(false)} className="btn-secondary">Cancel</button>
+            <button onClick={handleSaveAssessment} disabled={saving} className="btn-primary">
+              {saving ? "Saving..." : editingAssessment ? "Save changes" : "Save score"}
+            </button>
           </div>
-        </div>
-      ))}
-    </div>
-
-    <div className="flex gap-2 justify-end mt-6 pt-4 border-t border-gray-100">
-      <button onClick={() => setShowSetupModal(false)} className="btn-secondary">
-        Cancel
-      </button>
-      <button onClick={handleSetupFees} className="btn-primary">
-        Setup fees
-      </button>
-    </div>
-  </Modal>
-)}
-
-      {/* Record Fee Payment Modal */}
-      {showFeeModal && (
-  <Modal
-      title="Record payment"
-      subtitle="Select a student and enter the amount received"
-      onClose={() => setShowFeeModal(false)}
-      width="400px"
-    >
-      <Field label="Student">
-        <select
-          value={selectedFee?.student_id || ""}
-          onChange={(e) => setSelectedFee(fees.find(f => f.student_id == e.target.value))}
-          className="input-base"
-        >
-          <option value="">Select student</option>
-          {fees.map(f => (
-            <option key={f.student_id} value={f.student_id}>
-              {f.fname} {f.lname} — Balance: GH₵{(f.amount_due - f.amount_paid).toLocaleString()}
-            </option>
-          ))}
-        </select>
-      </Field>
-
-      <Field label="Amount paid (GH₵)">
-        <input
-          type="number"
-          value={paymentAmount}
-          onChange={(e) => setPaymentAmount(e.target.value)}
-          placeholder="250"
-          className="input-base"
-        />
-      </Field>
-
-      <div className="flex gap-2 justify-end mt-6 pt-4 border-t border-gray-100">
-        <button onClick={() => setShowFeeModal(false)} className="btn-secondary">
-          Cancel
-        </button>
-        <button onClick={handleRecordPayment} className="btn-primary">
-          Record payment
-        </button>
-      </div>
-    </Modal>
-    )}
-
-    {/* Add Assessment Modal */}
-      {showAssessModal && (
-  <Modal
-    title="Add assessment"
-    subtitle="Record a subject score for a student this term"
-    onClose={() => setShowAssessModal(false)}
-    width="440px"
-  >
-    <Field label="Student">
-      <select
-        value={assessForm.studentId}
-        onChange={(e) => setAssessForm({ ...assessForm, studentId: e.target.value })}
-        className="input-base"
-      >
-        <option value="">Select student</option>
-        {fees.map(f => (
-          <option key={f.student_id} value={f.student_id}>
-            {f.fname} {f.lname} — {f.cls}
-          </option>
-        ))}
-      </select>
-    </Field>
-
-    <Field label="Subject">
-      <select
-        value={assessForm.subjectId}
-        onChange={(e) => setAssessForm({ ...assessForm, subjectId: e.target.value })}
-        className="input-base"
-      >
-        <option value="">Select subject</option>
-        {subjects.map(s => (
-          <option key={s.id} value={s.id}>{s.name}</option>
-        ))}
-      </select>
-    </Field>
-
-    <Field label="Score (0 - 100)">
-      <input
-        type="number"
-        value={assessForm.score}
-        onChange={(e) => setAssessForm({ ...assessForm, score: e.target.value })}
-        placeholder="75"
-        className="input-base"
-      />
-    </Field>
-
-    <Field label="Remarks (optional)">
-      <input
-        type="text"
-        value={assessForm.remarks}
-        onChange={(e) => setAssessForm({ ...assessForm, remarks: e.target.value })}
-        placeholder="Good performance"
-        className="input-base"
-      />
-    </Field>
-
-    <div className="flex gap-2 justify-end mt-2 pt-4 border-t border-gray-100">
-      <button onClick={() => setShowAssessModal(false)} className="btn-secondary">
-        Cancel
-      </button>
-      <button onClick={handleSaveAssessment} className="btn-primary">
-        Save assessment
-      </button>
-    </div>
-  </Modal>
-)}
-
+        </Modal>
+      )}
     </div>
   )
 }

@@ -1,251 +1,371 @@
 import { useState, useEffect } from "react"
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts"
-import { getTermStats, getChartData, getTermFees, getCurrentTerm } from "../api/students"
+import {
+  BarChart, Bar, XAxis, YAxis, Tooltip, Legend, CartesianGrid, ResponsiveContainer,
+} from "recharts"
+import {
+  Users, School, Banknote, CircleAlert, ArrowRight, Wallet, CalendarDays,
+} from "lucide-react"
+import { getTermStats, getChartData, getTermFees } from "../api/students"
+import StatCard from "../components/StatCard"
 
-// Avatar helpers
+// ─────────────────────────────────────────────
+// Helpers
+// ─────────────────────────────────────────────
+
+// The database sends money as text (e.g. "1500.00"), so turn it into a number first
+const num = (v) => Number(v) || 0
+
+// 1500 → "GH₵1,500"
+const cedis = (v) => `GH₵${num(v).toLocaleString()}`
+
+// Chart colors — checked with the dataviz palette validator
+// (colour-blind safe, readable on white). Text never uses these colors.
+const COLOR_DUE       = "#2563eb"  // blue
+const COLOR_COLLECTED = "#0d9488"  // teal
+
+// "Good morning" / "Good afternoon" / "Good evening"
+const greeting = () => {
+  const h = new Date().getHours()
+  if (h < 12) return "Good morning"
+  if (h < 17) return "Good afternoon"
+  return "Good evening"
+}
+
+// Colored circle with initials for each student
 const avatarColors = [
-  "bg-blue-100 text-blue-700", "bg-purple-100 text-purple-700",
-  "bg-teal-100 text-teal-700",  "bg-pink-100 text-pink-700",
-  "bg-orange-100 text-orange-700"
+  "bg-blue-100 text-blue-700", "bg-violet-100 text-violet-700",
+  "bg-teal-100 text-teal-700", "bg-pink-100 text-pink-700",
+  "bg-orange-100 text-orange-700",
 ]
-const getInitials    = (s) => `${s.fname[0]}${s.lname[0]}`.toUpperCase()
-const getAvatarColor = (s) => avatarColors[s.fname.charCodeAt(0) % avatarColors.length]
+const initials    = (f) => `${f.fname?.[0] ?? ""}${f.lname?.[0] ?? ""}`.toUpperCase()
+const avatarColor = (f) => avatarColors[(f.fname?.charCodeAt(0) || 0) % avatarColors.length]
 
-function Dashboard({ students }) {
+// Box that appears when you hover a bar in the chart
+function ChartTooltip({ active, payload, label }) {
+  if (!active || !payload?.length) return null
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl shadow-lg px-3.5 py-2.5 text-sm">
+      <p className="font-semibold text-slate-800 mb-1">{label}</p>
+      {payload.map(p => (
+        <p key={p.dataKey} className="flex items-center gap-2 text-slate-600">
+          <span className="w-2.5 h-2.5 rounded-sm" style={{ background: p.color }} aria-hidden="true" />
+          {p.name}: <span className="font-semibold text-slate-800">{cedis(p.value)}</span>
+        </p>
+      ))}
+    </div>
+  )
+}
+
+// White box with a title row — every dashboard section uses this
+function Panel({ title, subtitle, action, children, className = "" }) {
+  return (
+    <section className={`card p-5 sm:p-6 ${className}`}>
+      <div className="flex items-start justify-between gap-3 mb-5">
+        <div>
+          <h2 className="text-base font-semibold text-slate-800">{title}</h2>
+          {subtitle && <p className="text-sm text-slate-500 mt-0.5">{subtitle}</p>}
+        </div>
+        {action}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+// Small "View all →" link button used in panel headers
+function ViewLink({ onClick, children = "View all" }) {
+  return (
+    <button
+      onClick={onClick}
+      className="inline-flex items-center gap-1 text-sm font-semibold text-brand-600 hover:text-brand-700 rounded-lg px-2 py-1 -mr-2 hover:bg-brand-50 transition-colors"
+    >
+      {children} <ArrowRight size={15} aria-hidden="true" />
+    </button>
+  )
+}
+
+// ─────────────────────────────────────────────
+// Dashboard page
+// ─────────────────────────────────────────────
+function Dashboard({ students, user, currentTerm, onNavigate }) {
   const [stats, setStats]         = useState(null)
   const [chartData, setChartData] = useState([])
-  const [recentFees, setRecentFees] = useState([])
+  const [fees, setFees]           = useState([])   // ALL fee records for the current term
+  const [loading, setLoading]     = useState(true)
 
   useEffect(() => {
     const load = async () => {
-      try {
-        const [s, c] = await Promise.all([getTermStats(), getChartData()])
-        setStats(s)
-        setChartData(c.map(item => ({
-          class:     item.cls,
-          students:  parseInt(item.student_count) || 0,
-          due:       parseInt(item.total_due)      || 0,
-          collected: parseInt(item.total_collected) || 0,
-        })))
+      const [s, c] = await Promise.all([getTermStats(), getChartData()])
+      setStats(s.error ? null : s)
+      setChartData(c.map(item => ({
+        class:     item.cls,
+        students:  parseInt(item.student_count) || 0,
+        due:       num(item.total_due),
+        collected: num(item.total_collected),
+      })))
 
-        // Get current term fees for recent fees table
-        const termRes = await getCurrentTerm()
-        if (termRes.id) {
-          const { getTermFees } = await import("../api/students")
-          const fees = await getTermFees(termRes.id)
-          setRecentFees(fees.slice(0, 5))
-        }
-      } catch (error) {
-        console.error(error)
+      // Fee records for the current term (App.jsx already loaded which term that is)
+      if (currentTerm?.id) {
+        setFees(await getTermFees(currentTerm.id))
       }
+      setLoading(false)
     }
     load()
-  }, [])
+  }, [currentTerm])
 
-  if (!students || students.length === 0) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-gray-400 text-sm">Loading dashboard...</p>
-      </div>
-    )
-  }
+  // Paid vs not-paid counts across ALL students this term
+  // (Number() matters: comparing "500" >= "1000" as text gives the wrong answer)
+  const paidCount    = fees.filter(f => num(f.amount_paid) >= num(f.amount_due) && num(f.amount_due) > 0).length
+  const partialCount = fees.filter(f => num(f.amount_paid) > 0 && num(f.amount_paid) < num(f.amount_due)).length
+  const unpaidCount  = fees.filter(f => num(f.amount_paid) === 0 && num(f.amount_due) > 0).length
+  const rate         = Math.round(num(stats?.paymentRate))
 
-  // Fee status counts
-  const paidCount    = recentFees.filter(f => f.amount_paid >= f.amount_due).length
-  const pendingCount = recentFees.filter(f => f.amount_paid < f.amount_due).length
+  const firstName = user?.name?.split(" ")[0] || ""
 
   return (
-    <div>
-      {/* Page title + breadcrumb */}
-      <div className="mb-5">
-        <h1 className="text-lg font-semibold text-gray-800">Dashboard</h1>
-      </div>
+    <div className="space-y-6">
 
-      {/* 3-column main section */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 mb-4">
+      {/* ── Welcome banner ── */}
+      <section className="relative overflow-hidden rounded-2xl bg-linear-to-br from-blue-600 via-blue-700 to-indigo-800 p-6 sm:p-8 text-white shadow-lg shadow-blue-900/20">
+        {/* Decorative circles in the background */}
+        <div className="absolute -right-10 -top-10 w-48 h-48 rounded-full bg-white/10" aria-hidden="true" />
+        <div className="absolute right-24 -bottom-16 w-40 h-40 rounded-full bg-white/5" aria-hidden="true" />
 
-        {/* Col 1 — Enrollment summary */}
-        <div className="bg-white rounded-xl border border-gray-100 p-5 shadow-sm">
-          <div className="flex items-center justify-between mb-1">
-            <h2 className="text-sm font-semibold text-gray-700">Enrollment Summary</h2>
-            <button className="text-xs text-blue-500 hover:text-blue-600">View</button>
-          </div>
-          <p className="text-xs text-gray-400 mb-4">Students per class</p>
-
-          {/* Overall bar */}
-          <div className="mb-4">
-            <div className="flex justify-between text-xs text-gray-500 mb-1">
-              <span>Overall enrollment</span>
-              <span>{students.length} students</span>
-            </div>
-            <div className="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
-              <div className="h-full bg-blue-500 rounded-full" style={{ width: "100%" }} />
-            </div>
+        <div className="relative flex flex-col sm:flex-row sm:items-end sm:justify-between gap-5">
+          <div>
+            <p className="text-blue-100 text-sm font-medium flex items-center gap-1.5">
+              <CalendarDays size={15} aria-hidden="true" />
+              {currentTerm ? `${currentTerm.name} · ${currentTerm.year}` : "No current term set"}
+            </p>
+            <h1 className="text-2xl sm:text-3xl font-semibold mt-2">
+              {greeting()}, {firstName}
+            </h1>
+            <p className="text-blue-100 mt-1.5 max-w-md">
+              Here's how your school is doing this term.
+            </p>
           </div>
 
-          {/* Per class breakdown */}
-          <div className="space-y-3">
-            {chartData.map((c, i) => {
-              const pct = students.length > 0 ? Math.round((c.students / students.length) * 100) : 0
-              return (
-                <div key={i}>
-                  <div className="flex justify-between text-xs text-gray-500 mb-1">
-                    <span>{c.class}</span>
-                    <span>{c.students}</span>
-                  </div>
-                  <div className="w-full h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-blue-500 rounded-full"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-
-        {/* Col 2 — Recent fees */}
-        <div className="bg-white rounded-xl border border-gray-100 p-5 shadow-sm">
-          <div className="flex items-center justify-between mb-1">
-            <h2 className="text-sm font-semibold text-gray-700">Recent Fees</h2>
-            <button className="text-xs text-blue-500 hover:text-blue-600">View</button>
-          </div>
-          <p className="text-xs text-gray-400 mb-4">Latest fee records</p>
-
-          <div className="space-y-3">
-            {recentFees.length === 0 ? (
-              <p className="text-xs text-gray-400 text-center py-4">No fee records yet</p>
-            ) : (
-              recentFees.map((f, i) => {
-                const isPaid = f.amount_paid >= f.amount_due
-                return (
-                  <div key={i} className="flex items-center gap-3">
-                    <div className="w-7 h-7 rounded-full bg-gray-100 flex items-center justify-center text-xs font-semibold text-gray-600 flex-shrink-0">
-                      #{String(i + 1).padStart(3, "0")}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs font-medium text-gray-700 truncate">{f.fname} {f.lname}</p>
-                      <p className="text-[11px] text-gray-400">{f.cls}</p>
-                    </div>
-                    <div className="text-right flex-shrink-0">
-                      <p className="text-xs font-semibold text-gray-700">GH₵{f.amount_due.toLocaleString()}</p>
-                      <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${isPaid ? "bg-green-50 text-green-600" : "bg-amber-50 text-amber-600"}`}>
-                        {isPaid ? "Paid" : "Pending"}
-                      </span>
-                    </div>
-                  </div>
-                )
-              })
+          {/* Quick actions */}
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => onNavigate("students")}
+              className="inline-flex items-center gap-2 bg-white text-blue-700 font-semibold text-sm px-4 py-2.5 rounded-xl shadow-sm hover:bg-blue-50 active:scale-[0.98] transition-all"
+            >
+              <Users size={17} aria-hidden="true" /> Students
+            </button>
+            {/* Only admins can record payments, so only they see this button */}
+            {user?.role === "admin" && (
+              <button
+                onClick={() => onNavigate("terms")}
+                className="inline-flex items-center gap-2 bg-white/15 text-white font-semibold text-sm px-4 py-2.5 rounded-xl ring-1 ring-white/30 hover:bg-white/25 active:scale-[0.98] transition-all"
+              >
+                <Wallet size={17} aria-hidden="true" /> Record payment
+              </button>
             )}
           </div>
         </div>
+      </section>
 
-        {/* Col 3 — Insights */}
-        <div className="bg-white rounded-xl border border-gray-100 p-5 shadow-sm">
-          <div className="mb-1">
-            <h2 className="text-sm font-semibold text-gray-700">Insights</h2>
-            <p className="text-xs text-gray-400 mb-4">Current term overview</p>
-          </div>
-
-          {/* Enrollment by class chart */}
-          <p className="text-xs font-medium text-gray-600 mb-2">Enrollment by Class</p>
-          <div className="space-y-2 mb-5">
-            {chartData.map((c, i) => (
-              <div key={i} className="flex items-center gap-2">
-                <span className="text-[11px] text-gray-500 w-14 flex-shrink-0">{c.class}</span>
-                <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-blue-500 rounded-full"
-                    style={{ width: `${students.length > 0 ? (c.students / students.length) * 100 : 0}%` }}
-                  />
-                </div>
-                <span className="text-[11px] text-gray-400 w-4 text-right">{c.students}</span>
-              </div>
-            ))}
-          </div>
-
-          {/* Fees by status */}
-          <p className="text-xs font-medium text-gray-600 mb-2">Fees by Status</p>
-          <div className="space-y-2">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] text-gray-500 w-14 flex-shrink-0">Paid</span>
-              <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                <div className="h-full bg-green-500 rounded-full" style={{ width: `${stats?.paymentRate || 0}%` }} />
-              </div>
-              <span className="text-[11px] text-gray-400 w-4 text-right">{paidCount}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] text-gray-500 w-14 flex-shrink-0">Pending</span>
-              <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                <div className="h-full bg-amber-400 rounded-full" style={{ width: `${100 - (stats?.paymentRate || 0)}%` }} />
-              </div>
-              <span className="text-[11px] text-gray-400 w-4 text-right">{pendingCount}</span>
-            </div>
-          </div>
-        </div>
-
+      {/* ── Stat cards ── */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <StatCard
+          label="Students"
+          value={students.length}
+          sub="Enrolled in all classes"
+          icon={Users}
+          tone="blue"
+          onClick={() => onNavigate("students")}
+        />
+        <StatCard
+          label="Classes"
+          value={chartData.length}
+          sub="With students this term"
+          icon={School}
+          tone="violet"
+          onClick={() => onNavigate("classes")}
+        />
+        <StatCard
+          label="Fees collected"
+          value={stats ? cedis(stats.totalCollected) : "—"}
+          sub={stats ? `of ${cedis(stats.totalDue)} due this term` : "This term"}
+          icon={Banknote}
+          tone="green"
+        />
+        <StatCard
+          label="Outstanding"
+          value={stats ? cedis(stats.outstanding) : "—"}
+          sub={`${unpaidCount + partialCount} students still owe`}
+          icon={CircleAlert}
+          tone="amber"
+          onClick={() => onNavigate("terms")}
+        />
       </div>
 
-      {/* Bottom stat cards */}
-     {[
-      { 
-        label: "Students", 
-        value: students.length, 
-        sub: "Click to view details",
-        icon: (
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#3B82F6" strokeWidth="1.5">
-            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
-            <circle cx="9" cy="7" r="4"/>
-            <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>
-          </svg>
-        )
-      },
-      { 
-        label: "Classes", 
-        value: chartData.length, 
-        sub: "Click to view details",
-        icon: (
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8B5CF6" strokeWidth="1.5">
-            <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
-            <polyline points="9 22 9 12 15 12 15 22"/>
-          </svg>
-        )
-      },
-      { 
-        label: "Fees Collected", 
-        value: stats ? `GH₵${stats.totalCollected.toLocaleString()}` : "—",
-        sub: "This term",
-        icon: (
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#10B981" strokeWidth="1.5">
-            <line x1="12" y1="1" x2="12" y2="23"/>
-            <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
-          </svg>
-        )
-      },
-      { 
-        label: "Outstanding", 
-        value: stats ? `GH₵${stats.outstanding.toLocaleString()}` : "—",
-        sub: "This term",
-        icon: (
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F59E0B" strokeWidth="1.5">
-            <circle cx="12" cy="12" r="10"/>
-            <line x1="12" y1="8" x2="12" y2="12"/>
-            <line x1="12" y1="16" x2="12.01" y2="16"/>
-          </svg>
-        )
-      },
-].map((card, i) => (
-  <div key={i} className="bg-white rounded-xl border border-gray-100 p-5 shadow-sm">
-    <div className="flex items-start justify-between mb-3">
-      <p className="text-sm text-gray-500">{card.label}</p>
-      {card.icon}
-    </div>
-    <p className="text-2xl font-bold text-gray-800 mb-1">{card.value}</p>
-    <p className="text-xs text-gray-400">{card.sub}</p>
-  </div>
-))}
+      {/* ── Chart + collection rate ── */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
 
+        <Panel
+          title="Fees by class"
+          subtitle="Amount due vs collected this term (GH₵)"
+          action={<ViewLink onClick={() => onNavigate("classes")}>Table</ViewLink>}
+          className="xl:col-span-2"
+        >
+          {chartData.length === 0 ? (
+            <p className="text-sm text-slate-500 text-center py-16">
+              {loading ? "Loading chart..." : "No fee data for this term yet"}
+            </p>
+          ) : (
+            <div className="h-72">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chartData} barGap={2} barCategoryGap="28%">
+                  <CartesianGrid vertical={false} stroke="#e2e8f0" />
+                  <XAxis
+                    dataKey="class"
+                    tickLine={false}
+                    axisLine={false}
+                    tick={{ fill: "#64748b", fontSize: 13 }}
+                  />
+                  <YAxis
+                    tickLine={false}
+                    axisLine={false}
+                    width={56}
+                    tick={{ fill: "#64748b", fontSize: 12 }}
+                    tickFormatter={(v) => v >= 1000 ? `${v / 1000}k` : v}
+                  />
+                  <Tooltip content={<ChartTooltip />} cursor={{ fill: "#f1f5f9" }} />
+                  <Legend
+                    iconType="square"
+                    iconSize={10}
+                    wrapperStyle={{ fontSize: 13, color: "#475569", paddingTop: 8 }}
+                  />
+                  <Bar dataKey="due"       name="Fees due"  fill={COLOR_DUE}       radius={[4, 4, 0, 0]} maxBarSize={28} />
+                  <Bar dataKey="collected" name="Collected" fill={COLOR_COLLECTED} radius={[4, 4, 0, 0]} maxBarSize={28} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </Panel>
+
+        <Panel title="Collection rate" subtitle="Share of this term's fees paid">
+          {/* Big percentage */}
+          <p className="font-display text-5xl font-semibold text-slate-900">
+            {rate}<span className="text-2xl text-slate-500">%</span>
+          </p>
+
+          {/* Progress bar (with the number written out, so it's not color-only) */}
+          <div
+            className="mt-4 h-3 w-full rounded-full bg-slate-100 overflow-hidden"
+            role="progressbar"
+            aria-valuenow={rate}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label="Fee collection rate"
+          >
+            <div
+              className="h-full rounded-full bg-linear-to-r from-teal-500 to-teal-600 transition-all duration-700"
+              style={{ width: `${Math.min(rate, 100)}%` }}
+            />
+          </div>
+
+          {/* Paid / partial / unpaid counts */}
+          <ul className="mt-6 space-y-3">
+            {[
+              { label: "Fully paid",   count: paidCount,    dot: "bg-green-500" },
+              { label: "Part payment", count: partialCount, dot: "bg-amber-500" },
+              { label: "Not paid",     count: unpaidCount,  dot: "bg-red-500"   },
+            ].map(row => (
+              <li key={row.label} className="flex items-center justify-between text-sm">
+                <span className="flex items-center gap-2.5 text-slate-600">
+                  <span className={`w-2.5 h-2.5 rounded-full ${row.dot}`} aria-hidden="true" />
+                  {row.label}
+                </span>
+                <span className="font-semibold text-slate-800">
+                  {row.count} {row.count === 1 ? "student" : "students"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      </div>
+
+      {/* ── Fee records + enrollment ── */}
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+
+        <Panel
+          title="Fee records"
+          subtitle="Students' fee status this term"
+          action={<ViewLink onClick={() => onNavigate("terms")} />}
+          className="xl:col-span-2"
+        >
+          {fees.length === 0 ? (
+            <p className="text-sm text-slate-500 text-center py-10">
+              {loading ? "Loading..." : "No fee records yet"}
+            </p>
+          ) : (
+            <ul className="divide-y divide-slate-100 -my-2">
+              {fees.slice(0, 6).map(f => {
+                const due  = num(f.amount_due)
+                const paid = num(f.amount_paid)
+                const status =
+                  paid >= due && due > 0 ? { text: "Paid",    cls: "bg-green-50 text-green-700 ring-green-600/20" } :
+                  paid > 0               ? { text: "Partial", cls: "bg-amber-50 text-amber-700 ring-amber-600/20" } :
+                                           { text: "Unpaid",  cls: "bg-red-50 text-red-700 ring-red-600/20" }
+                return (
+                  <li key={f.id} className="flex items-center gap-3 py-3">
+                    <div className={`w-10 h-10 rounded-full flex items-center justify-center text-sm font-semibold flex-shrink-0 ${avatarColor(f)}`}>
+                      {initials(f)}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold text-slate-800 truncate">{f.fname} {f.lname}</p>
+                      <p className="text-xs text-slate-500">{f.cls}</p>
+                    </div>
+                    <div className="text-right flex-shrink-0">
+                      <p className="text-sm font-semibold text-slate-800">
+                        {cedis(paid)} <span className="font-normal text-slate-500">/ {cedis(due)}</span>
+                      </p>
+                      <span className={`inline-block mt-1 text-xs font-semibold px-2 py-0.5 rounded-full ring-1 ring-inset ${status.cls}`}>
+                        {status.text}
+                      </span>
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </Panel>
+
+        <Panel
+          title="Enrollment"
+          subtitle="Students per class"
+          action={<ViewLink onClick={() => onNavigate("students")} />}
+        >
+          {chartData.length === 0 ? (
+            <p className="text-sm text-slate-500 text-center py-10">
+              {loading ? "Loading..." : "No classes yet"}
+            </p>
+          ) : (
+            <ul className="space-y-4">
+              {chartData.map(c => {
+                const pct = students.length > 0 ? Math.round((c.students / students.length) * 100) : 0
+                return (
+                  <li key={c.class}>
+                    <div className="flex justify-between text-sm mb-1.5">
+                      <span className="font-medium text-slate-700">{c.class}</span>
+                      <span className="text-slate-500">{c.students} · {pct}%</span>
+                    </div>
+                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-brand-600 rounded-full transition-all duration-700"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </Panel>
+      </div>
     </div>
   )
 }

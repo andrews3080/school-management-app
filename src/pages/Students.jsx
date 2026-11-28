@@ -1,69 +1,83 @@
-import { useState } from "react"
+import { useState, useEffect } from "react"
+import { Search, Plus, Pencil, Trash2, Phone, UsersRound, UserRound, CircleCheck, CircleAlert, SearchX } from "lucide-react"
 import ConfirmModal from "../components/ConfirmModal"
-import { addStudent, updateStudent, deleteStudent } from "../api/students"
 import Modal from "../components/Modal"
 import Field from "../components/Field"
-
-// Avatar helpers
-const avatarColors = [
-  "bg-blue-100 text-blue-700", "bg-purple-100 text-purple-700",
-  "bg-teal-100 text-teal-700", "bg-pink-100 text-pink-700",
-  "bg-orange-100 text-orange-700"
-]
-// Add a guard so it never crashes on undefined fname
-const getAvatarColor = (s) => {
-  if (!s.fname) return avatarColors[0]
-  return avatarColors[s.fname.charCodeAt(0) % avatarColors.length]
-}
-
-// Same for getInitials
-const getInitials = (s) => {
-  if (!s.fname || !s.lname) return "?"
-  return `${s.fname[0]}${s.lname[0]}`.toUpperCase()
-}
-
-const statusStyles = {
-  paid:    "bg-green-50 text-green-700",
-  partial: "bg-amber-50 text-amber-700",
-  unpaid:  "bg-red-50 text-red-700",
-}
-
-const getFeeStatus = (s) => {
-  if (s.feesPaid >= s.feesDue) return "paid"
-  if (s.feesPaid > 0) return "partial"
-  return "unpaid"
-}
+import StatCard from "../components/StatCard"
+import { addStudent, updateStudent, deleteStudent, getTermFees } from "../api/students"
+import {
+  CLASSES, cedis, num, feeStatus, feeStatusStyles, initials, avatarColor, teacherClasses,
+} from "../utils/constants"
 
 const emptyForm = {
-  fname: "", lname: "", cls: "Class 1",
-  gender: "Male", contact: ""
+  fname: "", lname: "", cls: CLASSES[0],
+  gender: "Male", contact: "",
 }
 
-function Students({ students, setStudents, showToast, user }) {
-  const [search, setSearch]           = useState("")
-  const [showModal, setShowModal]     = useState(false)
-  const [form, setForm]               = useState(emptyForm)
-  const [errors, setErrors]           = useState({})
-  const [editId, setEditId]           = useState(null)
-  const [confirmId, setConfirmId]     = useState(null)
-  const [confirmName, setConfirmName] = useState("")
-  const [classFilter, setClassFilter] = useState("")
+// Buttons for the fee-status filter above the table
+const statusFilters = [
+  { id: "",        label: "All" },
+  { id: "paid",    label: "Paid" },
+  { id: "partial", label: "Partial" },
+  { id: "unpaid",  label: "Unpaid" },
+]
+
+function Students({ students, setStudents, showToast, user, currentTerm }) {
+  const [search, setSearch]             = useState("")
+  const [classFilter, setClassFilter]   = useState("")
+  const [statusFilter, setStatusFilter] = useState("")
+  const [showModal, setShowModal]       = useState(false)
+  const [form, setForm]                 = useState(emptyForm)
+  const [errors, setErrors]             = useState({})
+  const [editId, setEditId]             = useState(null)
+  const [saving, setSaving]             = useState(false)
+  const [confirmId, setConfirmId]       = useState(null)
+  const [confirmName, setConfirmName]   = useState("")
+  const [feesByStudent, setFeesByStudent] = useState({})  // { studentId: term_fees record }
   const isAdmin = user?.role === "admin"
 
-  // Filter students by search and class
+  // ── Load this term's fees so each student's badge is correct ──
+  // (uses term_fees, NOT the old fees_due/fees_paid columns on students)
+  const loadFees = async () => {
+    // Teachers get no fee information (the server would refuse anyway)
+    if (!isAdmin || !currentTerm?.id) return
+    const fees = await getTermFees(currentTerm.id)
+    const map = {}
+    fees.forEach(f => { map[f.student_id] = f })
+    setFeesByStudent(map)
+  }
+
+  useEffect(() => {
+    loadFees()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentTerm])
+
+  // ── Filter by search text, class and fee status ──
   const filtered = students.filter(s => {
-    const matchSearch = `${s.fname} ${s.lname} ${s.cls}`.toLowerCase().includes(search.toLowerCase())
+    const matchSearch = `${s.fname} ${s.lname} ${s.cls} ${s.contact}`.toLowerCase().includes(search.toLowerCase())
     const matchClass  = !classFilter || s.cls === classFilter
-    return matchSearch && matchClass
+    const status      = feeStatus(feesByStudent[s.id])
+    const matchStatus = !statusFilter
+      || status === statusFilter
+      || (statusFilter === "owing" && (status === "partial" || status === "unpaid"))
+    return matchSearch && matchClass && matchStatus
   })
 
-  // Handle any form input change
+  // Numbers for the summary cards
+  const paidCount  = students.filter(s => feeStatus(feesByStudent[s.id]) === "paid").length
+  const owingCount = students.filter(s => ["partial", "unpaid"].includes(feeStatus(feesByStudent[s.id]))).length
+
+  // Teachers only see (and filter by) the classes they teach in
+  const classOptions = isAdmin ? CLASSES : teacherClasses(user)
+  const boys  = students.filter(s => s.gender === "Male").length
+  const girls = students.filter(s => s.gender === "Female").length
+
+  // ── Form helpers ──
   const handleChange = (e) => {
     setForm({ ...form, [e.target.name]: e.target.value })
     setErrors({ ...errors, [e.target.name]: "" })
   }
 
-  // Validate form
   const validate = () => {
     const newErrors = {}
     if (!form.fname.trim())   newErrors.fname   = "First name is required"
@@ -72,200 +86,313 @@ function Students({ students, setStudents, showToast, user }) {
     return newErrors
   }
 
-  // Add or edit student
-  const handleAdd = async () => {
+  const closeModal = () => {
+    setShowModal(false)
+    setForm(emptyForm)
+    setErrors({})
+    setEditId(null)
+  }
+
+  // ── Add or edit a student ──
+  const handleSave = async () => {
     const newErrors = validate()
     if (Object.keys(newErrors).length > 0) {
       setErrors(newErrors)
       return
     }
 
-    if (editId) {
-      // Update existing student
-      const updated = await updateStudent(editId, {
-        fname:   form.fname.trim(),
-        lname:   form.lname.trim(),
-        cls:     form.cls,
-        gender:  form.gender,
-        contact: form.contact.trim(),
-      })
-      // Explicitly map fields to avoid camelCase vs snake_case mismatch
-      setStudents(students.map(s =>
-        s.id === editId
-          ? {
-              ...s,
-              fname:   updated.fname,
-              lname:   updated.lname,
-              cls:     updated.cls,
-              gender:  updated.gender,
-              contact: updated.contact,
-            }
-          : s
-      ))
-      showToast(`${form.fname} ${form.lname} updated successfully`, "info")
-    } else {
-      // Add new student
-      const newStudent = await addStudent({
-        fname:   form.fname.trim(),
-        lname:   form.lname.trim(),
-        cls:     form.cls,
-        gender:  form.gender,
-        contact: form.contact.trim(),
-      })
-      setStudents([...students, newStudent])
-      showToast(`${form.fname} ${form.lname} added successfully`)
+    const payload = {
+      fname:   form.fname.trim(),
+      lname:   form.lname.trim(),
+      cls:     form.cls,
+      gender:  form.gender,
+      contact: form.contact.trim(),
     }
 
-    setForm(emptyForm)
-    setErrors({})
-    setEditId(null)
-    setShowModal(false)
+    setSaving(true)
+    if (editId) {
+      const updated = await updateStudent(editId, payload)
+      setSaving(false)
+      // If the server said no, show why and keep the form open
+      if (updated.error) {
+        showToast(updated.error, "error")
+        return
+      }
+      setStudents(students.map(s =>
+        s.id === editId
+          ? { ...s, fname: updated.fname, lname: updated.lname, cls: updated.cls, gender: updated.gender, contact: updated.contact }
+          : s
+      ))
+      showToast(`${payload.fname} ${payload.lname} updated successfully`, "info")
+    } else {
+      const newStudent = await addStudent(payload)
+      setSaving(false)
+      // If the server said no, show why and keep the form open
+      // (otherwise the error would be added to the list as a "student")
+      if (newStudent.error) {
+        showToast(newStudent.error, "error")
+        return
+      }
+      setStudents([...students, newStudent])
+      showToast(`${payload.fname} ${payload.lname} added successfully`)
+      loadFees()  // the backend creates a fee record for the new student
+    }
+    closeModal()
   }
 
-  // Open confirm modal
+  // ── Delete ──
   const handleDeleteClick = (id, name) => {
     setConfirmId(id)
     setConfirmName(name)
   }
 
-  // Actually delete after confirmation
   const handleConfirmDelete = async () => {
-    await deleteStudent(confirmId)
-    setStudents(students.filter(s => s.id !== confirmId))
-    showToast(`${confirmName} removed successfully`, "error")
+    const res = await deleteStudent(confirmId)
+    // If the delete failed, keep the student in the list and say why
+    if (res.error) {
+      showToast(res.error, "error")
+    } else {
+      setStudents(students.filter(s => s.id !== confirmId))
+      showToast(`${confirmName} removed successfully`, "info")
+    }
     setConfirmId(null)
     setConfirmName("")
   }
 
-  // Open edit modal with student data pre-filled
+  // Open edit form with the student's details filled in
   const handleEdit = (s) => {
     setEditId(s.id)
-    setForm({
-      fname:   s.fname,
-      lname:   s.lname,
-      cls:     s.cls,
-      gender:  s.gender,
-      contact: s.contact,
-    })
+    setForm({ fname: s.fname, lname: s.lname, cls: s.cls, gender: s.gender, contact: s.contact })
     setShowModal(true)
   }
 
   return (
-    <div>
-      {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+    <div className="space-y-6">
+
+      {/* ── Page header ── */}
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-gray-800">Students</h1>
-          <p className="text-sm text-gray-400 mt-0.5">All enrolled students</p>
+          <h1 className="text-2xl font-semibold text-slate-900">{isAdmin ? "Students" : "My Students"}</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            {!isAdmin
+              ? `Students in the classes you teach: ${classOptions.join(", ") || "none yet"}`
+              : currentTerm ? `Fee status for ${currentTerm.name} · ${currentTerm.year}` : "All enrolled students"}
+          </p>
         </div>
         {isAdmin && (
-          <button onClick={() => setShowModal(true)} className="btn-primary">
-            + Add student
+          <button onClick={() => setShowModal(true)} className="btn-primary self-start sm:self-auto">
+            <Plus size={18} aria-hidden="true" /> Add student
           </button>
         )}
       </div>
 
-      {/* Table card */}
-      <div className="bg-white rounded-xl border border-gray-200 p-4">
-        {/* Search + filter */}
-        <div className="flex gap-3 mb-4">
-          <input
-            type="text"
-            placeholder="Search by name..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="input-base flex-1"
-          />
+      {/* ── Summary cards ── */}
+      {isAdmin ? (
+        // Admin: fee summary (click to filter)
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <StatCard label="Total students" value={students.length} icon={UsersRound} tone="blue"
+            onClick={() => setStatusFilter("")} />
+          <StatCard label="Fully paid" value={paidCount} icon={CircleCheck} tone="green"
+            onClick={() => setStatusFilter("paid")} />
+          <StatCard label="Still owing" value={owingCount} sub="Partial or unpaid" icon={CircleAlert} tone="amber"
+            onClick={() => setStatusFilter("owing")} />
+        </div>
+      ) : (
+        // Teacher: no fees, just their students
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <StatCard label="My students" value={students.length} sub={`${classOptions.length} classes`} icon={UsersRound} tone="blue" />
+          <StatCard label="Boys"  value={boys}  icon={UserRound} tone="teal" />
+          <StatCard label="Girls" value={girls} icon={UserRound} tone="violet" />
+        </div>
+      )}
+
+      {/* ── Table card ── */}
+      <section className="card overflow-hidden">
+
+        {/* Toolbar: search, class filter, status filter */}
+        <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col lg:flex-row gap-3">
+          <div className="relative flex-1">
+            <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" aria-hidden="true" />
+            <input
+              type="search"
+              placeholder="Search by name, class or contact..."
+              aria-label="Search students"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="input-base pl-10"
+            />
+          </div>
+
           <select
             value={classFilter}
             onChange={(e) => setClassFilter(e.target.value)}
-            className="input-base"
-            style={{ width: "auto" }}
+            aria-label="Filter by class"
+            className="input-base lg:w-44"
           >
-            <option value="">All classes</option>
-            {["Class 1","Class 2","Class 3","Class 4","Class 5","Class 6"].map(c => (
-              <option key={c} value={c}>{c}</option>
-            ))}
+            <option value="">{isAdmin ? "All classes" : "All my classes"}</option>
+            {classOptions.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
+
+          {/* Segmented buttons: All / Paid / Partial / Unpaid (admins only) */}
+          {isAdmin && <div className="flex p-1 bg-slate-100 rounded-xl" role="group" aria-label="Filter by fee status">
+            {statusFilters.map(f => (
+              <button
+                key={f.id}
+                onClick={() => setStatusFilter(f.id)}
+                aria-pressed={statusFilter === f.id}
+                className={`flex-1 lg:flex-none px-3.5 py-1.5 text-sm font-semibold rounded-lg transition-all duration-150
+                  ${statusFilter === f.id
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-500 hover:text-slate-700"}`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>}
         </div>
 
-        {/* Table */}
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-xs text-gray-400 border-b border-gray-100">
-              <th className="pb-2 font-medium">Name</th>
-              <th className="pb-2 font-medium">Class</th>
-              <th className="pb-2 font-medium">Gender</th>
-              <th className="pb-2 font-medium">Contact</th>
-              <th className="pb-2 font-medium">Status</th>
-              <th className="pb-2 font-medium"></th>
-            </tr>
-          </thead>
-          <tbody>
-            {filtered.length === 0 && (
-              <tr>
-                <td colSpan={6} className="py-8 text-center text-gray-400">
-                  No students found
-                </td>
+        {/* Table (scrolls sideways inside the card on very small screens) */}
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 bg-slate-50/80">
+                <th className="px-5 py-3">Student</th>
+                <th className="px-5 py-3">Class</th>
+                <th className="px-5 py-3 hidden md:table-cell">Gender</th>
+                <th className="px-5 py-3 hidden lg:table-cell">Guardian contact</th>
+                {isAdmin && <th className="px-5 py-3">Fees this term</th>}
+                {isAdmin && <th className="px-5 py-3 text-right"><span className="sr-only">Actions</span></th>}
               </tr>
-            )}
-            {filtered.map((s) => (
-              <tr key={s.id} className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
-                <td className="py-3">
-                  <div className="flex items-center gap-2">
-                    <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold ${getAvatarColor(s)}`}>
-                      {getInitials(s)}
-                    </div>
-                    {s.fname} {s.lname}
-                  </div>
-                </td>
-                <td className="py-3 text-gray-500">{s.cls}</td>
-                <td className="py-3 text-gray-500">{s.gender}</td>
-                <td className="py-3 text-gray-500">{s.contact}</td>
-                <td className="py-3">
-                  <span className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${statusStyles[getFeeStatus(s)]}`}>
-                    {getFeeStatus(s)}
-                  </span>
-                </td>
-                <td className="py-3 text-right">
-                  {isAdmin && (
-                    <div className="flex items-center justify-end gap-3">
-                      <button
-                        onClick={() => handleEdit(s)}
-                        className="text-xs text-blue-400 hover:text-blue-600 transition-colors"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        onClick={() => handleDeleteClick(s.id, `${s.fname} ${s.lname}`)}
-                        className="text-xs text-red-400 hover:text-red-600 transition-colors"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
 
-      {/* Add / Edit Student Modal */}
+              {/* Nothing matches */}
+              {filtered.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-5 py-16 text-center">
+                    <SearchX size={36} className="mx-auto text-slate-300 mb-3" aria-hidden="true" />
+                    <p className="font-semibold text-slate-700">No students found</p>
+                    <p className="text-sm text-slate-500 mt-1">
+                      {students.length > 0
+                        ? "Try a different search or filter."
+                        : isAdmin
+                          ? "Add your first student to get started."
+                          : "No students in your classes yet."}
+                    </p>
+                  </td>
+                </tr>
+              )}
+
+              {filtered.map((s) => {
+                const fee    = feesByStudent[s.id]
+                const status = feeStatus(fee)
+                const due    = num(fee?.amount_due)
+                const paid   = num(fee?.amount_paid)
+                const pct    = due > 0 ? Math.min(100, Math.round((paid / due) * 100)) : 0
+
+                return (
+                  <tr key={s.id} className="hover:bg-slate-50/70 transition-colors">
+                    {/* Name + avatar (contact shows here on small screens) */}
+                    <td className="px-5 py-3.5">
+                      <div className="flex items-center gap-3">
+                        <div className={`w-10 h-10 rounded-full flex items-center justify-center text-sm font-semibold flex-shrink-0 ${avatarColor(s)}`}>
+                          {initials(s)}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-800 truncate">{s.fname} {s.lname}</p>
+                          <p className="text-xs text-slate-500 lg:hidden flex items-center gap-1">
+                            <Phone size={12} aria-hidden="true" /> {s.contact}
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+
+                    <td className="px-5 py-3.5">
+                      <span className="inline-block text-xs font-semibold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg whitespace-nowrap">
+                        {s.cls}
+                      </span>
+                    </td>
+
+                    <td className="px-5 py-3.5 text-slate-600 hidden md:table-cell">{s.gender}</td>
+
+                    <td className="px-5 py-3.5 text-slate-600 hidden lg:table-cell whitespace-nowrap">{s.contact}</td>
+
+                    {/* Fee badge + amount + small progress bar (admins only) */}
+                    {isAdmin && <td className="px-5 py-3.5 min-w-44">
+                      <div className="flex items-center gap-2 mb-1.5">
+                        <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ring-1 ring-inset whitespace-nowrap ${feeStatusStyles[status].cls}`}>
+                          {feeStatusStyles[status].label}
+                        </span>
+                        {due > 0 && (
+                          <span className="text-xs text-slate-500 whitespace-nowrap">
+                            {cedis(paid)} / {cedis(due)}
+                          </span>
+                        )}
+                      </div>
+                      {due > 0 && (
+                        <div className="h-1.5 w-full max-w-40 bg-slate-100 rounded-full overflow-hidden" aria-hidden="true">
+                          <div
+                            className={`h-full rounded-full ${status === "paid" ? "bg-green-500" : status === "partial" ? "bg-amber-500" : "bg-red-400"}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      )}
+                    </td>}
+
+                    {/* Edit / delete (admins only) */}
+                    {isAdmin && (
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            onClick={() => handleEdit(s)}
+                            aria-label={`Edit ${s.fname} ${s.lname}`}
+                            title="Edit"
+                            className="p-2 rounded-lg text-slate-500 hover:text-brand-600 hover:bg-brand-50 transition-colors"
+                          >
+                            <Pencil size={17} />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteClick(s.id, `${s.fname} ${s.lname}`)}
+                            aria-label={`Remove ${s.fname} ${s.lname}`}
+                            title="Remove"
+                            className="p-2 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors"
+                          >
+                            <Trash2 size={17} />
+                          </button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Footer: how many are showing */}
+        {students.length > 0 && (
+          <div className="px-5 py-3 border-t border-slate-100 text-sm text-slate-500">
+            Showing <span className="font-semibold text-slate-700">{filtered.length}</span> of {students.length} students
+          </div>
+        )}
+      </section>
+
+      {/* ── Add / Edit student form ── */}
       {showModal && (
         <Modal
           title={editId ? "Edit student" : "Add new student"}
           subtitle={editId ? "Update the student's information" : "Enter the student's details below"}
-          onClose={() => { setShowModal(false); setForm(emptyForm); setErrors({}); setEditId(null) }}
-          width="440px"
+          onClose={closeModal}
+          width="480px"
         >
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
             <Field label="First name" error={errors.fname}>
               <input
                 name="fname"
                 value={form.fname}
                 onChange={handleChange}
                 placeholder="Kofi"
+                autoFocus
                 className={`input-base ${errors.fname ? "input-error" : ""}`}
               />
             </Field>
@@ -280,12 +407,10 @@ function Students({ students, setStudents, showToast, user }) {
             </Field>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
             <Field label="Class">
               <select name="cls" value={form.cls} onChange={handleChange} className="input-base">
-                {["Class 1","Class 2","Class 3","Class 4","Class 5","Class 6"].map(c => (
-                  <option key={c}>{c}</option>
-                ))}
+                {CLASSES.map(c => <option key={c}>{c}</option>)}
               </select>
             </Field>
             <Field label="Gender">
@@ -299,6 +424,7 @@ function Students({ students, setStudents, showToast, user }) {
           <Field label="Guardian contact" error={errors.contact}>
             <input
               name="contact"
+              type="tel"
               value={form.contact}
               onChange={handleChange}
               placeholder="0244 000 000"
@@ -306,21 +432,18 @@ function Students({ students, setStudents, showToast, user }) {
             />
           </Field>
 
-          <div className="flex gap-2 justify-end mt-6 pt-4 border-t border-gray-100">
-            <button
-              onClick={() => { setShowModal(false); setForm(emptyForm); setErrors({}); setEditId(null) }}
-              className="btn-secondary"
-            >
+          <div className="flex gap-2 justify-end mt-6 pt-4 border-t border-slate-100">
+            <button onClick={closeModal} className="btn-secondary">
               Cancel
             </button>
-            <button onClick={handleAdd} className="btn-primary">
-              {editId ? "Save changes" : "Add student"}
+            <button onClick={handleSave} disabled={saving} className="btn-primary">
+              {saving ? "Saving..." : editId ? "Save changes" : "Add student"}
             </button>
           </div>
         </Modal>
       )}
 
-      {/* Confirm Delete Modal */}
+      {/* ── Confirm delete ── */}
       {confirmId && (
         <ConfirmModal
           message={`${confirmName} will be permanently removed from the system.`}

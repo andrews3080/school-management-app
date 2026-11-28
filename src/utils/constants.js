@@ -1,0 +1,64 @@
+// ─────────────────────────────────────────────
+// Values shared by many pages. Change them HERE only.
+// ─────────────────────────────────────────────
+
+// All classes in the school. To add e.g. "JHS 1", just add it to this list.
+export const CLASSES = ["Class 1", "Class 2", "Class 3", "Class 4", "Class 5", "Class 6"]
+
+// The database sends money as text (e.g. "1500.00"), so turn it into a number first
+export const num = (v) => Number(v) || 0
+
+// 1500 → "GH₵1,500"
+export const cedis = (v) => `GH₵${num(v).toLocaleString()}`
+
+// Fee status from a term_fees record → "paid" | "partial" | "unpaid" | "none"
+export const feeStatus = (fee) => {
+  if (!fee) return "none"                        // no fee record for this term
+  const due  = num(fee.amount_due)
+  const paid = num(fee.amount_paid)
+  if (due === 0)    return "none"                // fee not set up yet
+  if (paid >= due)  return "paid"
+  if (paid > 0)     return "partial"
+  return "unpaid"
+}
+
+// Label + badge colors for each status (always text + color, never color alone)
+export const feeStatusStyles = {
+  paid:    { label: "Paid",       cls: "bg-green-50 text-green-700 ring-green-600/20" },
+  partial: { label: "Partial",    cls: "bg-amber-50 text-amber-700 ring-amber-600/20" },
+  unpaid:  { label: "Unpaid",     cls: "bg-red-50 text-red-700 ring-red-600/20" },
+  none:    { label: "No fee set", cls: "bg-slate-50 text-slate-600 ring-slate-500/20" },
+}
+
+// ─────────────────────────────────────────────
+// Teacher assignments helpers.
+// user.assignments looks like:
+//   [{ cls: "Class 3", subject_id: 1, subject_name: "Mathematics" }, ...]
+// ─────────────────────────────────────────────
+
+// Classes a teacher teaches in, e.g. ["Class 3", "Class 4"]
+export const teacherClasses = (user) =>
+  [...new Set((user?.assignments || []).map(a => a.cls))].sort()
+
+// Subjects a teacher teaches in ONE class: [{ subject_id, subject_name }, ...]
+export const teacherSubjectsIn = (user, cls) =>
+  (user?.assignments || []).filter(a => a.cls === cls)
+
+// Group assignments by subject for display:
+//   { "Mathematics": ["Class 3", "Class 4"], "Science": ["Class 5"] }
+export const assignmentsBySubject = (assignments = []) =>
+  assignments.reduce((groups, a) => {
+    (groups[a.subject_name] ||= []).push(a.cls)
+    return groups
+  }, {})
+
+// Colored circle with initials for a person
+const avatarColors = [
+  "bg-blue-100 text-blue-700", "bg-violet-100 text-violet-700",
+  "bg-teal-100 text-teal-700", "bg-pink-100 text-pink-700",
+  "bg-orange-100 text-orange-700",
+]
+export const initials = (p) =>
+  (p?.fname && p?.lname) ? `${p.fname[0]}${p.lname[0]}`.toUpperCase() : "?"
+export const avatarColor = (p) =>
+  avatarColors[(p?.fname?.charCodeAt(0) || 0) % avatarColors.length]

@@ -1,23 +1,134 @@
 @import "tailwindcss";
 
+/* ─────────────────────────────────────────────
+   DESIGN TOKENS — the app's colors and fonts live HERE.
+   Tailwind v4 turns each one into classes automatically, e.g.
+     --color-brand-600  →  bg-brand-600, text-brand-600, border-brand-600
+     --font-display     →  font-display
+   To re-color the whole app later, change the brand values below.
+   ───────────────────────────────────────────── */
+@theme {
+  /* Fonts (loaded from Google Fonts in index.html) */
+  --font-sans:    "Source Sans 3", ui-sans-serif, system-ui, sans-serif;  /* body text */
+  --font-display: "Lexend", ui-sans-serif, system-ui, sans-serif;         /* headings  */
 
+  /* Brand color (blue) — used for buttons, links, active menu items */
+  --color-brand-50:  #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-500: #3b82f6;
+  --color-brand-600: #2563eb;
+  --color-brand-700: #1d4ed8;
 
+  /* Sidebar (deep navy) */
+  --color-sidebar:        #0f172a;
+  --color-sidebar-hover:  #1e293b;
+  --color-sidebar-active: #1e3a8a;
+}
+
+/* ─────────────────────────────────────────────
+   BASE — default look for plain HTML tags
+   ───────────────────────────────────────────── */
+@layer base {
+  body {
+    @apply bg-slate-50 text-slate-800 font-sans antialiased;
+  }
+
+  /* Every page title (h1) and card title (h2/h3) uses the heading font */
+  h1, h2, h3 {
+    @apply font-display tracking-tight;
+  }
+
+  /* Anything clickable shows the hand cursor */
+  button:not(:disabled), select, a, [role="button"] {
+    cursor: pointer;
+  }
+
+  /* Clear focus outline for keyboard users (Tab key) — never remove this */
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-brand-500;
+  }
+
+  /* Respect people who turn off animations in their OS settings */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* ─────────────────────────────────────────────
+   SHARED CLASSES — used across all pages
+   ───────────────────────────────────────────── */
 @layer components {
+  /* Text inputs and selects */
   .input-base {
-    @apply w-full border border-gray-200 bg-white rounded-xl px-3.5 py-2.5 text-sm text-gray-800
-           placeholder:text-gray-400
-           focus:outline-none focus:ring-2 focus:ring-blue-400/30 focus:border-blue-400
-           transition-all;
+    @apply w-full border border-slate-200 bg-white rounded-xl px-3.5 py-2.5 text-sm text-slate-800
+           placeholder:text-slate-400 shadow-xs
+           hover:border-slate-300
+           focus:outline-none focus:ring-4 focus:ring-brand-500/15 focus:border-brand-500
+           transition-colors duration-150;
   }
   .input-error {
-    @apply border-red-300 focus:ring-red-400/30 focus:border-red-400;
+    @apply border-red-300 focus:ring-red-500/15 focus:border-red-500;
   }
+
+  /* Main action button (blue) */
   .btn-primary {
-    @apply bg-blue-500 hover:bg-blue-600 active:bg-blue-700 text-white font-medium text-sm
-           px-4 py-2.5 rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2
+           bg-brand-600 hover:bg-brand-700 active:scale-[0.98] text-white font-semibold text-sm
+           px-4 py-2.5 rounded-xl shadow-sm shadow-brand-600/20
+           transition-all duration-150
+           disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100;
   }
+
+  /* Secondary button (white with border) */
   .btn-secondary {
-    @apply border border-gray-200 text-gray-700 font-medium text-sm
-           px-4 py-2.5 rounded-xl hover:bg-gray-50 transition-colors;
+    @apply inline-flex items-center justify-center gap-2
+           bg-white border border-slate-200 text-slate-700 font-semibold text-sm
+           px-4 py-2.5 rounded-xl shadow-xs
+           hover:bg-slate-50 hover:border-slate-300 active:scale-[0.98]
+           transition-all duration-150;
   }
+
+  /* Dangerous action button (red) — e.g. "Yes, remove" */
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-2
+           bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white font-semibold text-sm
+           px-4 py-2.5 rounded-xl shadow-sm shadow-red-600/20
+           transition-all duration-150;
+  }
+
+  /* White content box with soft shadow — wrap sections in this */
+  .card {
+    @apply bg-white rounded-2xl border border-slate-200/70 shadow-sm;
+  }
+
+  /* Small pop-in animation for modals */
+  .animate-in {
+    animation: pop-in 180ms ease-out;
+  }
+}
+
+/* Gentle up-and-down float for the 3D login cards.
+   Uses the separate "translate" property, so it doesn't fight with the
+   3D "transform" (tilt/depth) on the parent elements. */
+@keyframes float {
+  0%, 100% { translate: 0 0; }
+  50%      { translate: 0 -10px; }
+}
+.float-slow { animation: float 7s ease-in-out infinite; }
+.float-mid  { animation: float 5.5s ease-in-out infinite; animation-delay: -2s; }
+.float-fast { animation: float 4.5s ease-in-out infinite; animation-delay: -1s; }
+
+/* Login slideshow: thin bar that fills up until the next slide */
+@keyframes slide-progress {
+  from { width: 0%; }
+  to   { width: 100%; }
+}
+.slide-progress { animation: slide-progress linear forwards; }
+
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to   { opacity: 1; transform: translateY(0)   scale(1); }
 }

@@ -1,17 +1,27 @@
 import { useState } from "react"
+import { GraduationCap, Mail, Lock, Eye, EyeOff, CircleAlert, ArrowRight } from "lucide-react"
 import { loginUser } from "../api/students"
+import LoginShowcase from "../components/LoginShowcase"
 
-function Login({ onLogin, onRegister }) {
-  const [form, setForm]       = useState({ email: "", password: "" })
-  const [error, setError]     = useState("")
-  const [loading, setLoading] = useState(false)
+// ─────────────────────────────────────────────
+// Login page
+//   Left half  → slideshow about EduTrack (src/components/LoginShowcase.jsx)
+//   Right half → the sign-in form
+// ─────────────────────────────────────────────
+function Login({ onLogin }) {
+  const [form, setForm]         = useState({ email: "", password: "" })
+  const [error, setError]       = useState("")
+  const [loading, setLoading]   = useState(false)
+  const [showPass, setShowPass] = useState(false)
 
   const handleChange = (e) => {
     setForm({ ...form, [e.target.name]: e.target.value })
     setError("")
   }
 
-  const handleSubmit = async () => {
+  // Runs when you click "Sign in" OR press Enter (because it's a <form>)
+  const handleSubmit = async (e) => {
+    e.preventDefault()   // stop the browser from reloading the page
     if (!form.email || !form.password) {
       setError("Please fill in all fields")
       return
@@ -31,118 +41,99 @@ function Login({ onLogin, onRegister }) {
   }
 
   return (
-    <div className="min-h-screen flex">
+    <div className="min-h-screen flex bg-white">
 
-      {/* Left side — background image */}
-      <div
-        className="hidden lg:flex lg:w-1/2 relative flex-col justify-between p-12"
-        style={{
-          backgroundImage: "url('https://images.unsplash.com/photo-1580582932707-520aed937b7b?w=1200&q=80')",
-          backgroundSize: "cover",
-          backgroundPosition: "center"
-        }}
-      >
-        {/* Dark overlay */}
-        <div className="absolute inset-0 bg-blue-900/70" />
+      {/* ── Left side: slideshow (big screens only) ── */}
+      <LoginShowcase />
 
-        {/* Content over image */}
-        <div className="relative z-10">
-          <h1 className="text-3xl font-bold text-white">EduTrack</h1>
-          <p className="text-blue-200 mt-1 text-sm">School Management System</p>
-        </div>
+      {/* ── Right side: the sign-in form ── */}
+      <div className="relative w-full lg:w-1/2 flex items-center justify-center bg-slate-50 px-4 py-10 sm:p-8 overflow-hidden">
+        {/* Soft colored glows behind the card */}
+        <div className="absolute -top-24 -right-24 w-80 h-80 rounded-full bg-blue-200/50 blur-3xl" aria-hidden="true" />
+        <div className="absolute -bottom-24 -left-24 w-80 h-80 rounded-full bg-indigo-200/40 blur-3xl" aria-hidden="true" />
 
-        <div className="relative z-10">
-          <blockquote className="text-white text-xl font-medium leading-relaxed">
-            "Education is the most powerful weapon which you can use to change the world."
-          </blockquote>
-          <p className="text-blue-200 mt-3 text-sm">— Nelson Mandela</p>
-        </div>
+        {/* Raised white card holding the form */}
+        <div className="relative w-full max-w-[440px] bg-white rounded-3xl p-6 sm:p-10 shadow-[0_30px_60px_-20px_rgba(30,58,138,0.25),0_0_0_1px_rgba(15,23,42,0.04)]">
 
-        <div className="relative z-10 flex gap-6">
-          <div>
-            <p className="text-2xl font-bold text-white">100%</p>
-            <p className="text-blue-200 text-xs mt-0.5">Secure & Private</p>
-          </div>
-          <div>
-            <p className="text-2xl font-bold text-white">3</p>
-            <p className="text-blue-200 text-xs mt-0.5">Terms Tracked</p>
-          </div>
-          <div>
-            <p className="text-2xl font-bold text-white">∞</p>
-            <p className="text-blue-200 text-xs mt-0.5">Students Managed</p>
-          </div>
-        </div>
-      </div>
-
-      {/* Right side — login form */}
-      <div className="w-full lg:w-1/2 flex items-center justify-center bg-gray-50 p-8">
-        <div className="w-full max-w-[380px]">
-
-          {/* Mobile logo — only shows on small screens */}
-          <div className="lg:hidden mb-8">
-            <h1 className="text-2xl font-bold text-gray-800">EduTrack</h1>
-            <p className="text-gray-400 text-sm mt-1">School Management System</p>
+          {/* Logo for phones (the slideshow is hidden on small screens) */}
+          <div className="lg:hidden flex items-center gap-3 mb-10">
+            <div className="w-11 h-11 rounded-xl bg-linear-to-br from-blue-500 to-blue-700 flex items-center justify-center shadow-lg shadow-blue-900/20">
+              <GraduationCap size={24} className="text-white" aria-hidden="true" />
+            </div>
+            <div>
+              <p className="font-display text-xl font-semibold text-slate-900 leading-tight">EduTrack</p>
+              <p className="text-slate-500 text-sm">School Management System</p>
+            </div>
           </div>
 
-          <h2 className="text-2xl font-semibold text-gray-800 mb-1">Welcome back</h2>
-          <p className="text-sm text-gray-400 mb-8">Sign in to your account to continue</p>
+          <h1 className="text-3xl font-semibold text-slate-900">Welcome back</h1>
+          <p className="text-slate-500 mt-2 mb-8">Sign in to your account to continue</p>
 
-          {/* Error */}
+          {/* Error message */}
           {error && (
-            <div className="bg-red-50 border border-red-100 text-red-600 text-sm px-4 py-3 rounded-xl mb-5">
+            <div role="alert" className="flex items-start gap-2 bg-red-50 ring-1 ring-red-100 text-red-700 text-sm px-4 py-3 rounded-xl mb-5">
+              <CircleAlert size={17} className="flex-shrink-0 mt-px" aria-hidden="true" />
               {error}
             </div>
           )}
 
-          <div className="mb-4">
-      <label className="text-xs font-medium text-gray-600 mb-1.5 block">
-        Email address
-      </label>
-      <input
-        name="email"
-        type="email"
-        value={form.email}
-        onChange={handleChange}
-        placeholder="you@edutrack.com"
-        className="input-base"
-      />
-    </div>
+          <form onSubmit={handleSubmit} noValidate>
+            {/* Email */}
+            <label className="block mb-4">
+              <span className="text-sm font-medium text-slate-700 mb-1.5 block">Email address</span>
+              <div className="relative">
+                <Mail size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" aria-hidden="true" />
+                <input
+                  name="email"
+                  type="email"
+                  value={form.email}
+                  onChange={handleChange}
+                  placeholder="you@edutrack.com"
+                  autoComplete="email"
+                  autoFocus
+                  className="input-base pl-10 py-3"
+                />
+              </div>
+            </label>
 
-    <div className="mb-6">
-      <label className="text-xs font-medium text-gray-600 mb-1.5 block">
-        Password
-      </label>
-      <input
-        name="password"
-        type="password"
-        value={form.password}
-        onChange={handleChange}
-        placeholder="••••••••"
-        className="input-base"
-      />
-    </div>
+            {/* Password with show/hide */}
+            <label className="block mb-6">
+              <span className="text-sm font-medium text-slate-700 mb-1.5 block">Password</span>
+              <div className="relative">
+                <Lock size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" aria-hidden="true" />
+                <input
+                  name="password"
+                  type={showPass ? "text" : "password"}
+                  value={form.password}
+                  onChange={handleChange}
+                  placeholder="••••••••"
+                  autoComplete="current-password"
+                  className="input-base pl-10 pr-11 py-3"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPass(!showPass)}
+                  aria-label={showPass ? "Hide password" : "Show password"}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+                >
+                  {showPass ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+            </label>
 
-    {/* Submit */}
-    <button onClick={handleSubmit} disabled={loading} className="btn-primary w-full">
-      {loading ? "Signing in..." : "Sign in →"}
-    </button>
-
-        
-
-          {/* Register link */}
-          <p className="text-xs text-center text-gray-400 mt-6">
-            Need to add a user?{" "}
-            <button
-              onClick={onRegister}
-              className="text-blue-500 hover:text-blue-600 font-medium"
-            >
-              Create account
+            {/* Submit */}
+            <button type="submit" disabled={loading} className="btn-primary w-full py-3 text-base">
+              {loading ? "Signing in..." : <>Sign in <ArrowRight size={18} aria-hidden="true" /></>}
             </button>
-          </p>
+          </form>
 
+          {/* No "Create account" link here: only a logged-in admin can add
+              users, using "Add User" in the sidebar. */}
+          <p className="text-sm text-slate-500 text-center mt-8">
+            Need an account? Ask your school administrator.
+          </p>
         </div>
       </div>
-
     </div>
   )
 }

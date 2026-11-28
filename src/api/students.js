@@ -3,238 +3,136 @@ const BASE_URL = "http://localhost:3000/api"
 // Get token from localStorage
 const getToken = () => localStorage.getItem("token")
 
+// ─────────────────────────────────────────────
+// request() — every API call below goes through this one function.
+//
+// It does 3 jobs so the pages don't have to:
+//  1. Adds the "Authorization: Bearer <token>" header automatically.
+//  2. If the server says 401 (token missing/expired), it clears the saved
+//     login and tells App.jsx to log out (App listens for "auth:expired").
+//  3. If the server can't be reached at all (backend not running, no
+//     internet), it returns { error: "..." } instead of crashing.
+//
+// It NEVER throws, so code like `if (data.error)` always gets a chance to run
+// and buttons like "Creating..." never get stuck.
+// ─────────────────────────────────────────────
+const request = async (path, { method = "GET", body, auth = true } = {}) => {
+  const headers = {}
+  if (body !== undefined) headers["Content-Type"] = "application/json"
+  if (auth)               headers["Authorization"] = `Bearer ${getToken()}`
+
+  let res
+  try {
+    res = await fetch(`${BASE_URL}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    // fetch only fails like this when the server can't be reached
+    const message = "Cannot reach the server. Is the backend running?"
+    window.dispatchEvent(new CustomEvent("api:error", { detail: message }))
+    return { error: message }
+  }
+
+  // Token expired or missing → log out (but not for the login request itself,
+  // where 401 just means "wrong email or password")
+  if (res.status === 401 && auth) {
+    localStorage.removeItem("token")
+    localStorage.removeItem("user")
+    window.dispatchEvent(new Event("auth:expired"))
+    return { error: "Your session has expired. Please log in again." }
+  }
+
+  // Turn the response into a JS object. If the server sent something that
+  // isn't JSON (rare, e.g. a wrong URL), return an error instead of crashing.
+  try {
+    return await res.json()
+  } catch {
+    return { error: `Unexpected server response (${res.status})` }
+  }
+}
+
+// ─────────────────────────────────────────────
+// requestList() — for calls that should give back a LIST (array).
+// If anything goes wrong it returns [] so pages doing `.map()` or
+// `.filter()` on the result don't crash with a white screen.
+// ─────────────────────────────────────────────
+const requestList = async (path) => {
+  const data = await request(path)
+  if (Array.isArray(data)) return data
+  console.error(`Expected a list from ${path} but got:`, data)
+  return []
+}
+
 // AUTH
-export const loginUser = async (email, password) => {
-  const res = await fetch(`${BASE_URL}/auth/login`, {
-    method:  "POST",
-    headers: { "Content-Type": "application/json" },
-    body:    JSON.stringify({ email, password })
-  })
-  return res.json()
-}
+export const loginUser = (email, password) =>
+  request("/auth/login", { method: "POST", body: { email, password }, auth: false })
 
-// GET all students
-export const getStudents = async () => {
-  const res = await fetch(`${BASE_URL}/students`, {
-    headers: { "Authorization": `Bearer ${getToken()}` }
-  })
-  return res.json()
-}
+// Admin only — creates a new user account
+export const registerUser = (name, email, password, role) =>
+  request("/auth/register", { method: "POST", body: { name, email, password, role } })
 
-// POST add new student
-export const addStudent = async (student) => {
-  const res = await fetch(`${BASE_URL}/students`, {
-    method:  "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${getToken()}`
-    },
-    body: JSON.stringify(student)
-  })
-  return res.json()
-}
-
-// PUT update student
-export const updateStudent = async (id, student) => {
-  const res = await fetch(`${BASE_URL}/students/${id}`, {
-    method:  "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${getToken()}`
-    },
-    body: JSON.stringify(student)
-  })
-  return res.json()
-}
-
-// PATCH record fee payment
-export const recordPayment = async (id, amount) => {
-  const res = await fetch(`${BASE_URL}/students/${id}/fees`, {
-    method:  "PATCH",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${getToken()}`
-    },
-    body: JSON.stringify({ amount })
-  })
-  return res.json()
-}
-
-// DELETE student
-export const deleteStudent = async (id) => {
-  const res = await fetch(`${BASE_URL}/students/${id}`, {
-    method:  "DELETE",
-    headers: { "Authorization": `Bearer ${getToken()}` }
-  })
-  return res.json()
-}
+// STUDENTS
+export const getStudents   = ()            => requestList("/students")
+export const addStudent    = (student)     => request("/students", { method: "POST", body: student })
+export const updateStudent = (id, student) => request(`/students/${id}`, { method: "PUT", body: student })
+export const deleteStudent = (id)          => request(`/students/${id}`, { method: "DELETE" })
 
 // TERMS
-export const getYears = async () => {
-  const res = await fetch(`${BASE_URL}/terms/years`, {
-    headers: { "Authorization": `Bearer ${getToken()}` }
-  })
-  return res.json()
-}
+export const getYears       = ()       => requestList("/terms/years")
+export const getTerms       = (yearId) => requestList(`/terms/years/${yearId}/terms`)
+export const getCurrentTerm = ()       => request("/terms/current")
 
-export const getTerms = async (yearId) => {
-  const res = await fetch(`${BASE_URL}/terms/years/${yearId}/terms`, {
-    headers: { "Authorization": `Bearer ${getToken()}` }
-  })
-  return res.json()
-}
+// Admin only: create a year (e.g. "2025/2026") with Term 1–3.
+// terms = [{ start_date, end_date }, ...] — dates are optional
+export const createYear = (year, terms) =>
+  request("/terms/years", { method: "POST", body: { year, terms } })
 
-export const getCurrentTerm = async () => {
-  const res = await fetch(`${BASE_URL}/terms/current`, {
-    headers: { "Authorization": `Bearer ${getToken()}` }
-  })
-  return res.json()
-}
+// Admin only: make a term the current one for the whole app
+export const setCurrentTerm = (termId) =>
+  request(`/terms/${termId}/set-current`, { method: "PUT" })
+export const getChartData   = ()       => requestList("/terms/chart-data")   // dashboard bar chart
+export const getSubjects    = ()       => requestList("/terms/subjects")
 
-// GET chart data for dashboard bar chart
-export const getChartData = async () => {
-  const res = await fetch(`${BASE_URL}/terms/chart-data`, {
-    headers: { "Authorization": `Bearer ${getToken()}` }
-  })
-  return res.json()
-}
+// Admin only: add, rename or delete a subject
+export const addSubject    = (name)     => request("/terms/subjects", { method: "POST", body: { name } })
+export const renameSubject = (id, name) => request(`/terms/subjects/${id}`, { method: "PUT", body: { name } })
+export const deleteSubject = (id)       => request(`/terms/subjects/${id}`, { method: "DELETE" })
+export const getClassSummary = ()      => requestList("/terms/class-summary")
+export const getTermStats   = ()       => request("/terms/stats")
 
-export const getSubjects = async () => {
-  const res = await fetch(`${BASE_URL}/terms/subjects`, {
-    headers: { "Authorization": `Bearer ${getToken()}` }
-  })
-  return res.json()
-}
+export const setupTermFees = (termId, classFees) =>
+  request(`/terms/${termId}/fees/setup`, { method: "POST", body: { classFees } })
 
-export const setupTermFees = async (termId, classFees) => {
-  const res = await fetch(`${BASE_URL}/terms/${termId}/fees/setup`, {
-    method:  "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${getToken()}`
-    },
-    body: JSON.stringify({ classFees })
-  })
-  return res.json()
-}
+export const getTermFees = (termId) => requestList(`/terms/${termId}/fees`)
 
-export const getTermFees = async (termId) => {
-  const res = await fetch(`${BASE_URL}/terms/${termId}/fees`, {
-    headers: { "Authorization": `Bearer ${getToken()}` }
-  })
-  return res.json()
-}
+export const recordTermPayment = (termId, studentId, amount) =>
+  request(`/terms/${termId}/fees/${studentId}`, { method: "PATCH", body: { amount } })
 
-export const getClassSummary = async () => {
-  const res = await fetch(`${BASE_URL}/terms/class-summary`, {
-    headers: { "Authorization": `Bearer ${getToken()}` }
-  })
-  return res.json()
-}
+export const getTermAssessments = (termId) => requestList(`/terms/${termId}/assessments`)
 
-export const recordTermPayment = async (termId, studentId, amount) => {
-  const res = await fetch(`${BASE_URL}/terms/${termId}/fees/${studentId}`, {
-    method:  "PATCH",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${getToken()}`
-    },
-    body: JSON.stringify({ amount })
-  })
-  return res.json()
-}
+export const saveAssessment = (termId, data) =>
+  request(`/terms/${termId}/assessments`, { method: "POST", body: data })
 
-export const getTermAssessments = async (termId) => {
-  const res = await fetch(`${BASE_URL}/terms/${termId}/assessments`, {
-    headers: { "Authorization": `Bearer ${getToken()}` }
-  })
-  return res.json()
-}
-
-export const saveAssessment = async (termId, data) => {
-  const res = await fetch(`${BASE_URL}/terms/${termId}/assessments`, {
-    method:  "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${getToken()}`
-    },
-    body: JSON.stringify(data)
-  })
-  return res.json()
-}
-
-export const getStudentAssessments = async (termId, studentId) => {
-  const res = await fetch(`${BASE_URL}/terms/${termId}/assessments/${studentId}`, {
-    headers: { "Authorization": `Bearer ${getToken()}` }
-  })
-  return res.json()
-}
-
-export const getTermStats = async () => {
-  const res = await fetch(`${BASE_URL}/terms/stats`, {
-    headers: { "Authorization": `Bearer ${getToken()}` }
-  })
-  return res.json()
-}
+export const getStudentAssessments = (termId, studentId) =>
+  requestList(`/terms/${termId}/assessments/${studentId}`)
 
 // USERS
-export const getUsers = async () => {
-  const res = await fetch(`${BASE_URL}/users`, {
-    headers: { "Authorization": `Bearer ${getToken()}` }
-  })
-  return res.json()
-}
+export const getUsers       = ()         => requestList("/users")
+export const updateUserRole = (id, role) => request(`/users/${id}/role`, { method: "PUT", body: { role } })
+export const deleteUser     = (id)       => request(`/users/${id}`, { method: "DELETE" })
 
-export const updateUserRole = async (id, role) => {
-  const res = await fetch(`${BASE_URL}/users/${id}/role`, {
-    method:  "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${getToken()}`
-    },
-    body: JSON.stringify({ role })
-  })
-  return res.json()
-}
-
-export const deleteUser = async (id) => {
-  const res = await fetch(`${BASE_URL}/users/${id}`, {
-    method:  "DELETE",
-    headers: { "Authorization": `Bearer ${getToken()}` }
-  })
-  return res.json()
-}
+// Admin only: set what a teacher teaches.
+// assignments = [{ cls: "Class 3", subject_id: 1 }, ...]  (replaces the old list)
+export const updateAssignments = (id, assignments) =>
+  request(`/users/${id}/assignments`, { method: "PUT", body: { assignments } })
 
 // PROFILE
-export const getProfile = async () => {
-  const res = await fetch(`${BASE_URL}/profile`, {
-    headers: { "Authorization": `Bearer ${getToken()}` }
-  })
-  return res.json()
-}
+export const getProfile = () => request("/profile")
 
-export const updateProfile = async (name, email) => {
-  const res = await fetch(`${BASE_URL}/profile`, {
-    method:  "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${getToken()}`
-    },
-    body: JSON.stringify({ name, email })
-  })
-  return res.json()
-}
+export const updateProfile = (name, email) =>
+  request("/profile", { method: "PUT", body: { name, email } })
 
-export const updatePassword = async (currentPassword, newPassword) => {
-  const res = await fetch(`${BASE_URL}/profile/password`, {
-    method:  "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${getToken()}`
-    },
-    body: JSON.stringify({ currentPassword, newPassword })
-  })
-  return res.json()
-}
-
-
+export const updatePassword = (currentPassword, newPassword) =>
+  request("/profile/password", { method: "PUT", body: { currentPassword, newPassword } })

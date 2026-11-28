@@ -1,105 +1,180 @@
-const navItems = [
-  { id: "dashboard", label: "Dashboard",  icon: "⊞" },
-  { id: "students",  label: "Student List", icon: "•" },
-  { id: "classes",   label: "All Classes",  icon: "•" },
-  { id: "terms",     label: "Fees Collection", icon: "•" },
+import {
+  LayoutDashboard, Users, School, Wallet, ClipboardList, BookOpen,
+  UserCog, UserPlus, CircleUser, LogOut, GraduationCap, X,
+} from "lucide-react"
+
+// Main menu for admins
+const adminNav = [
+  { id: "dashboard", label: "Dashboard",    icon: LayoutDashboard },
+  { id: "students",  label: "Students",     icon: Users },
+  { id: "classes",   label: "Classes",      icon: School },
+  { id: "terms",     label: "Fees & Terms", icon: Wallet },
 ]
 
-function Sidebar({ activePage, onNavigate, user, onLogout, onRegister }) {
+// Main menu for teachers — no fee pages
+const teacherNav = [
+  { id: "dashboard", label: "Dashboard",   icon: LayoutDashboard },
+  { id: "students",  label: "My Students", icon: Users },
+  { id: "terms",     label: "Assessments", icon: ClipboardList },
+]
+
+// ─────────────────────────────────────────────
+// One menu button. "active" = the page you are on right now.
+// ─────────────────────────────────────────────
+function NavButton({ icon: Icon, label, active, onClick }) {
   return (
-    <aside className="w-52 h-screen bg-white border-r border-gray-100 flex flex-col flex-shrink-0">
+    <button
+      onClick={onClick}
+      aria-current={active ? "page" : undefined}
+      className={`group w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors duration-150
+        ${active
+          ? "bg-sidebar-active text-white shadow-inner"
+          : "text-slate-400 hover:bg-sidebar-hover hover:text-white"
+        }`}
+    >
+      <Icon
+        size={18}
+        aria-hidden="true"
+        className={active ? "text-blue-300" : "text-slate-500 group-hover:text-slate-300"}
+      />
+      {label}
+    </button>
+  )
+}
 
-      {/* Brand */}
-      <div className="px-5 py-5 border-b border-gray-100">
-        <div className="flex items-center gap-2">
-          <div className="w-7 h-7 bg-blue-500 rounded-lg flex items-center justify-center">
-            <span className="text-white text-xs font-bold">E</span>
+// Small grey heading above a group of menu items
+function SectionLabel({ children }) {
+  return (
+    <p className="px-3 pt-5 pb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+      {children}
+    </p>
+  )
+}
+
+// ─────────────────────────────────────────────
+// Sidebar
+//  - On big screens it is always visible on the left.
+//  - On phones it is hidden and slides in when "open" is true
+//    (the ☰ button in App.jsx's top bar sets "open").
+// ─────────────────────────────────────────────
+function Sidebar({ activePage, onNavigate, user, onLogout, onRegister, open, onClose }) {
+  // Go to a page, and close the phone menu at the same time
+  const go = (page) => {
+    onNavigate(page)
+    onClose?.()
+  }
+
+  const isAdmin = user?.role === "admin"
+
+  return (
+    <>
+      {/* Dark see-through background behind the menu on phones (tap to close) */}
+      {open && (
+        <div
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-40 lg:hidden"
+          onClick={onClose}
+          aria-hidden="true"
+        />
+      )}
+
+      <aside
+        className={`fixed lg:static inset-y-0 left-0 z-50 w-64 h-screen bg-sidebar flex flex-col flex-shrink-0
+          transition-transform duration-200 ease-out
+          ${open ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}`}
+      >
+        {/* Brand / logo */}
+        <div className="flex items-center justify-between px-5 h-16 border-b border-white/5">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-linear-to-br from-blue-500 to-blue-700 flex items-center justify-center shadow-lg shadow-blue-900/40">
+              <GraduationCap size={20} className="text-white" aria-hidden="true" />
+            </div>
+            <div>
+              <p className="font-display text-base font-semibold text-white leading-tight">EduTrack</p>
+              <p className="text-xs text-slate-500 leading-tight">School Management</p>
+            </div>
           </div>
-          <p className="text-sm font-bold text-gray-800">EduTrack</p>
+
+          {/* Close (X) button — phones only */}
+          <button
+            onClick={onClose}
+            aria-label="Close menu"
+            className="lg:hidden p-2 -mr-2 rounded-lg text-slate-400 hover:text-white hover:bg-sidebar-hover"
+          >
+            <X size={18} />
+          </button>
         </div>
-      </div>
 
-      {/* Nav */}
-      <nav className="flex-1 px-5 py-4 space-y-1">
-        {navItems.map(item => (
-          <button
-            key={item.id}
-            onClick={() => onNavigate(item.id)}
-            className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm text-left rounded-lg transition-all
-              ${activePage === item.id
-                ? "bg-blue-50 text-blue-600 font-medium"
-                : "text-gray-500 hover:bg-gray-50 hover:text-gray-700"
-              }`}
-          >
-            <span className={`text-xs ${activePage === item.id ? "text-blue-500" : "text-gray-400"}`}>
-              {item.icon}
-            </span>
-            {item.label}
-          </button>
-        ))}
+        {/* Menu */}
+        <nav className="flex-1 overflow-y-auto px-3 py-2" aria-label="Main menu">
+          <SectionLabel>Menu</SectionLabel>
+          <div className="space-y-1">
+            {(isAdmin ? adminNav : teacherNav).map(item => (
+              <NavButton
+                key={item.id}
+                icon={item.icon}
+                label={item.label}
+                active={activePage === item.id}
+                onClick={() => go(item.id)}
+              />
+            ))}
+          </div>
 
-        {/* Admin only */}
-        {user?.role === "admin" && (
-          <button
-            onClick={onRegister}
-            className="w-full flex items-center gap-2.5 px-3 py-2.5 text-sm text-left rounded-lg text-gray-500 hover:bg-gray-50 hover:text-gray-700 transition-all"
-          >
-            <span className="text-xs text-gray-400">+</span>
-            Add User
-          </button>
-        )}
-
-        {/* Users — admin only */}
-          {user?.role === "admin" && (
-            <button
-              onClick={() => onNavigate("users")}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-sm text-left rounded-lg transition-all
-                ${activePage === "users"
-                  ? "bg-blue-50 text-blue-600 font-medium"
-                  : "text-gray-500 hover:bg-gray-50 hover:text-gray-700"
-                }`}
-            >
-              <span className={`text-xs ${activePage === "users" ? "text-blue-500" : "text-gray-400"}`}>•</span>
-              User Management
-            </button>
+          {/* Admin-only section */}
+          {isAdmin && (
+            <>
+              <SectionLabel>Administration</SectionLabel>
+              <div className="space-y-1">
+                <NavButton
+                  icon={UserCog}
+                  label="User Management"
+                  active={activePage === "users"}
+                  onClick={() => go("users")}
+                />
+                <NavButton
+                  icon={BookOpen}
+                  label="Subjects"
+                  active={activePage === "subjects"}
+                  onClick={() => go("subjects")}
+                />
+                <NavButton
+                  icon={UserPlus}
+                  label="Add User"
+                  active={false}
+                  onClick={() => { onRegister(); onClose?.() }}
+                />
+              </div>
+            </>
           )}
-      </nav>
+        </nav>
 
-      {/* User info + logout */}
-      <div className="px-4 py-4 border-t border-gray-100">
-        <div className="flex items-center gap-2.5 mb-3">
-          <div className="w-8 h-8 rounded-full bg-blue-500 flex items-center justify-center text-white text-xs font-semibold">
-            {user?.name?.[0]?.toUpperCase()}
+        {/* Logged-in user + profile + sign out */}
+        <div className="p-3 border-t border-white/5">
+          <div className="flex items-center gap-3 px-2 py-2 mb-1">
+            <div className="w-9 h-9 rounded-full bg-linear-to-br from-blue-400 to-indigo-500 flex items-center justify-center text-white text-sm font-semibold flex-shrink-0">
+              {user?.name?.[0]?.toUpperCase()}
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium text-white truncate">{user?.name}</p>
+              <p className="text-xs text-slate-500 capitalize">{user?.role}</p>
+            </div>
           </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-xs font-medium text-gray-700 truncate">{user?.name}</p>
-            <p className="text-[11px] text-gray-400 capitalize">{user?.role}</p>
-          </div>
+
+          <NavButton
+            icon={CircleUser}
+            label="My Profile"
+            active={activePage === "profile"}
+            onClick={() => go("profile")}
+          />
+          <button
+            onClick={onLogout}
+            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:bg-red-500/10 hover:text-red-400 transition-colors duration-150"
+          >
+            <LogOut size={18} aria-hidden="true" />
+            Sign out
+          </button>
         </div>
-        <button
-          onClick={() => onNavigate("profile")}
-          className={`w-full flex items-center gap-2 px-1 py-2 text-xs transition-colors
-            ${activePage === "profile" ? "text-blue-500" : "text-gray-400 hover:text-gray-600"}`}
-        >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
-            <circle cx="12" cy="7" r="4"/>
-          </svg>
-          My Profile
-        </button>
-
-        <button
-          onClick={onLogout}
-          className="flex items-center gap-2 text-xs text-gray-400 hover:text-red-400 transition-colors"
-        >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>
-          </svg>
-          Sign out
-        </button>
-      </div>
-
-    </aside>
+      </aside>
+    </>
   )
 }
 
