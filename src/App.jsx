@@ -12,6 +12,7 @@ import TeacherDashboard from "./pages/TeacherDashboard"
 import Users from "./pages/Users"
 import Profile from "./pages/Profile"
 import Subjects from "./pages/Subjects"
+import NotificationBell from "./components/NotificationBell"
 import { Menu, CalendarDays } from "lucide-react"
 
 // Name shown in the top bar for each page
@@ -33,6 +34,8 @@ function App() {
   const [showRegister, setShowRegister] = useState(false)
   const [menuOpen, setMenuOpen]         = useState(false)   // phone menu open?
   const [usersVersion, setUsersVersion] = useState(0)       // goes up after a user is added
+  const [termsFilter, setTermsFilter]   = useState("")      // fee filter to open Fees & Terms with
+  const [termsKey, setTermsKey]         = useState(0)       // changing it reopens Fees & Terms fresh
   const [currentTerm, setCurrentTerm]   = useState(null)    // e.g. { name: "Term 1", year: "2026/2027" }
   const [user, setUser]  = useState(() => {
   const saved = localStorage.getItem("user")
@@ -130,6 +133,13 @@ function App() {
 
   const isAdmin = user.role === "admin"
 
+  // Normal navigation (sidebar, dashboard links): open pages without any
+  // filter left over from the notification bell
+  const navigate = (page) => {
+    setTermsFilter("")
+    setActivePage(page)
+  }
+
   // Teachers see different names for some pages
   const titles = isAdmin
     ? pageTitles
@@ -141,12 +151,12 @@ function App() {
 
     if (page === "dashboard") {
       return isAdmin
-        ? <Dashboard students={students} user={user} currentTerm={currentTerm} onNavigate={setActivePage} />
-        : <TeacherDashboard students={students} user={user} currentTerm={currentTerm} onNavigate={setActivePage} />
+        ? <Dashboard students={students} user={user} currentTerm={currentTerm} onNavigate={navigate} />
+        : <TeacherDashboard students={students} user={user} currentTerm={currentTerm} onNavigate={navigate} />
     }
     if (page === "students") return <Students students={students} setStudents={setStudents} showToast={showToast} user={user} currentTerm={currentTerm} />
-    if (page === "classes")  return <Classes />
-    if (page === "terms")    return <Terms user={user} students={students} showToast={showToast} onTermChanged={refreshCurrentTerm} />
+    if (page === "classes")  return <Classes showToast={showToast} onClassesChanged={() => getStudents().then(setStudents)} />
+    if (page === "terms")    return <Terms key={termsKey} user={user} students={students} showToast={showToast} onTermChanged={refreshCurrentTerm} initialStatus={termsFilter} />
     if (page === "users")    return <Users user={user} showToast={showToast} onAddUser={() => setShowRegister(true)} refreshKey={usersVersion} />
     if (page === "subjects") return <Subjects showToast={showToast} />
     if (page === "profile")  return <Profile user={user} setUser={setUser} showToast={showToast} />
@@ -161,7 +171,7 @@ function App() {
     <div className="flex h-screen bg-slate-50">
       <Sidebar
         activePage={activePage}
-        onNavigate={setActivePage}
+        onNavigate={navigate}
         user={user}
         onLogout={handleLogout}
         onRegister={() => setShowRegister(true)}
@@ -170,8 +180,11 @@ function App() {
       />
 
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
-        {/* ── Top bar ── */}
-        <header className="h-16 bg-white/80 backdrop-blur border-b border-slate-200/70 flex items-center gap-3 px-4 sm:px-6 flex-shrink-0">
+        {/* ── Top bar ──
+            relative z-30: backdrop-blur makes the header its own layer, so the
+            notifications dropdown inside it can only be as high as the header.
+            This lifts the whole header (and its dropdown) above the page content. */}
+        <header className="relative z-30 h-16 bg-white/80 backdrop-blur border-b border-slate-200/70 flex items-center gap-3 px-4 sm:px-6 flex-shrink-0">
           {/* ☰ menu button — phones/tablets only */}
           <button
             onClick={() => setMenuOpen(true)}
@@ -188,6 +201,19 @@ function App() {
           </p>
 
           <div className="ml-auto flex items-center gap-3">
+            {/* Fee notifications bell — admins only */}
+            {isAdmin && (
+              <NotificationBell
+                currentTerm={currentTerm}
+                students={students}
+                onViewAll={() => {
+                  setTermsFilter("owing")
+                  setTermsKey(k => k + 1)   // reopen Fees & Terms fresh, with the filter
+                  setActivePage("terms")
+                }}
+              />
+            )}
+
             {/* Current term chip, e.g. "Term 1 · 2026/2027" */}
             {currentTerm && (
               <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold text-brand-700 bg-brand-50 border border-brand-100 px-2.5 py-1 rounded-full">

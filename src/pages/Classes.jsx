@@ -3,6 +3,8 @@ import { FileDown, School, UsersRound, HandCoins, CircleAlert } from "lucide-rea
 import { getClassSummary } from "../api/students"
 import { generateClassReport } from "../utils/generateReport"
 import StatCard from "../components/StatCard"
+import ClassesManager from "../components/ClassesManager"
+import { useClasses } from "../utils/useClasses"
 import { num, cedis } from "../utils/constants"
 
 // Progress bar color + label by how much of the class's fees is collected
@@ -12,16 +14,24 @@ const progressStyle = (pct) => {
   return            { bar: "bg-amber-500", text: "text-amber-700", label: "Behind" }
 }
 
-function Classes() {
-  const [classes, setClasses] = useState([])
+// Props: showToast, onClassesChanged (App reloads its student list, since a
+//        rename changes the class name on every student in that class)
+function Classes({ showToast, onClassesChanged }) {
+  const [classes, setClasses] = useState([])   // fee summary, one row per class with students
   const [loading, setLoading] = useState(true)
+  const allClasses = useClasses()              // every class, including empty ones
+
+  // Reloaded after a class is renamed / reordered / deleted
+  const loadSummary = async () => {
+    setClasses(await getClassSummary())
+    setLoading(false)
+  }
 
   useEffect(() => {
-    const load = async () => {
-      setClasses(await getClassSummary())
+    getClassSummary().then(list => {
+      setClasses(list)
       setLoading(false)
-    }
-    load()
+    })
   }, [])
 
   // School-wide totals for the cards at the top
@@ -36,7 +46,7 @@ function Classes() {
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold text-slate-900">Classes</h1>
-          <p className="text-sm text-slate-500 mt-1">Fee collection summary per class for the current term</p>
+          <p className="text-sm text-slate-500 mt-1">Manage your classes and see fee collection per class for the current term</p>
         </div>
         {classes.length > 0 && (
           <button onClick={() => generateClassReport(classes)} className="btn-primary self-start sm:self-auto">
@@ -47,11 +57,14 @@ function Classes() {
 
       {/* ── Totals ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <StatCard label="Classes"     value={classes.length}                   icon={School}      tone="violet" />
+        <StatCard label="Classes"     value={allClasses.length}                icon={School}      tone="violet" />
         <StatCard label="Students"    value={totalStudents}                    icon={UsersRound}  tone="blue" />
         <StatCard label="Collected"   value={cedis(totalCollected)}            icon={HandCoins}   tone="green" sub={`of ${cedis(totalDue)} due`} />
         <StatCard label="Outstanding" value={cedis(totalDue - totalCollected)} icon={CircleAlert} tone="amber" />
       </div>
+
+      {/* ── Add / rename / reorder / delete classes ── */}
+      <ClassesManager showToast={showToast} onChanged={() => { loadSummary(); onClassesChanged?.() }} />
 
       {/* ── One card per class ── */}
       {loading ? (

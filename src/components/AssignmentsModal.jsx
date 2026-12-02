@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react"
 import Modal from "./Modal"
 import { getSubjects, updateAssignments } from "../api/students"
-import { CLASSES } from "../utils/constants"
+import { useClasses } from "../utils/useClasses"
 
 // A key for one tick box, e.g. "Class 3|1" (class 3, subject id 1)
 const keyOf = (cls, subjectId) => `${cls}|${subjectId}`
@@ -17,6 +17,7 @@ const keyOf = (cls, subjectId) => `${cls}|${subjectId}`
 // Props: teacher ({ id, name, assignments }), onClose, onSaved, showToast
 // ─────────────────────────────────────────────
 function AssignmentsModal({ teacher, onClose, onSaved, showToast }) {
+  const CLASSES = useClasses()   // one grid row per class, in the admin's order
   const [subjects, setSubjects] = useState([])
   const [saving, setSaving]     = useState(false)
   // Set of ticked boxes, starting from the teacher's current assignments

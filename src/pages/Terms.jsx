@@ -2,8 +2,11 @@ import { useState, useEffect } from "react"
 import {
   Wallet, ClipboardList, Settings2, HandCoins, Banknote, CircleAlert, Percent,
   Plus, Search, SearchX, BookOpen, Award, CalendarRange, History, Pencil,
+  FileText, FileDown,
 } from "lucide-react"
 import YearsManager from "../components/YearsManager"
+import { downloadReportCards } from "../utils/reportCard"
+import { generateFeesReport } from "../utils/generateReport"
 import {
   getYears, getTerms, getSubjects,
   getTermFees, setupTermFees, recordTermPayment,
@@ -12,8 +15,9 @@ import {
 import Modal from "../components/Modal"
 import Field from "../components/Field"
 import StatCard from "../components/StatCard"
+import { useClasses } from "../utils/useClasses"
 import {
-  CLASSES, num, cedis, feeStatus, feeStatusStyles, initials, avatarColor,
+  num, cedis, feeStatus, feeStatusStyles, initials, avatarColor,
   teacherClasses, teacherSubjectsIn,
 } from "../utils/constants"
 
@@ -33,8 +37,10 @@ const emptyAssessForm = { studentId: "", subjectId: "", score: "", remarks: "" }
 // ─────────────────────────────────────────────
 
 // Search box + class filter row above each table
-// classOptions = which classes appear in the class filter
-function Toolbar({ search, setSearch, classFilter, setClassFilter, classOptions = CLASSES, children }) {
+// classOptions = which classes appear in the class filter (default: every class)
+function Toolbar({ search, setSearch, classFilter, setClassFilter, classOptions, children }) {
+  const allClasses = useClasses()
+  classOptions = classOptions || allClasses
   return (
     <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col lg:flex-row gap-3">
       <div className="relative flex-1">
@@ -98,8 +104,9 @@ const ClassTag = ({ cls }) => (
 // ─────────────────────────────────────────────
 // (For teachers this page is just "Assessments": no fees tab, and they only
 //  see/enter scores for the subjects they teach, in the classes they teach them.)
-function Terms({ user, students = [], showToast, onTermChanged }) {
+function Terms({ user, students = [], showToast, onTermChanged, initialStatus = "" }) {
   const isAdmin = user?.role === "admin"
+  const allClasses = useClasses()   // every class in the school, in the admin's order
 
   // Which year / term / tab is selected (teachers only have the assessments tab)
   const [years, setYears]               = useState([])
@@ -118,7 +125,7 @@ function Terms({ user, students = [], showToast, onTermChanged }) {
   // Filters (shared by both tabs)
   const [search, setSearch]             = useState("")
   const [classFilter, setClassFilter]   = useState("")
-  const [statusFilter, setStatusFilter] = useState("")
+  const [statusFilter, setStatusFilter] = useState(initialStatus)   // e.g. "owing" when opened from the bell
 
   // Record payment form
   const [showFeeModal, setShowFeeModal]   = useState(false)
@@ -130,13 +137,32 @@ function Terms({ user, students = [], showToast, onTermChanged }) {
   const [assessForm, setAssessForm]           = useState(emptyAssessForm)
   const [editingAssessment, setEditingAssessment] = useState(false)
 
-  // Setup fees form (default GH₵600 per class)
+  // Setup fees form: { "Class 1": 600, ... } — a class not typed in yet shows GH₵600
   const [showSetupModal, setShowSetupModal] = useState(false)
-  const [classFees, setClassFees] = useState(
-    Object.fromEntries(CLASSES.map(c => [c, 600]))
-  )
+  const [classFees, setClassFees] = useState({})
 
   const [saving, setSaving] = useState(false)
+
+  // Report cards pop-up
+  const [showReportModal, setShowReportModal] = useState(false)
+  const [reportClass, setReportClass]         = useState("")   // "" = all classes
+
+  // Build the report cards PDF for the chosen class and the selected term
+  const handlePrintReportCards = async () => {
+    const list = reportClass ? students.filter(s => s.cls === reportClass) : students
+    setSaving(true)
+    const res = await downloadReportCards({
+      students: list,
+      term: { id: selectedTerm, name: currentTermName, year: selectedYearObj?.year || "" },
+    })
+    setSaving(false)
+    if (res.error) {
+      showToast(res.error, "error")
+      return
+    }
+    showToast(`${res.count} report card${res.count === 1 ? "" : "s"} downloaded`)
+    setShowReportModal(false)
+  }
 
   // "Academic years" pop-up
   const [showYears, setShowYears]       = useState(false)
@@ -235,7 +261,7 @@ function Terms({ user, students = [], showToast, onTermChanged }) {
 
   // ── What this user may pick in the assessment form & filters ──
   // Admin: every class and subject. Teacher: only what they teach.
-  const myClasses = isAdmin ? CLASSES : teacherClasses(user)
+  const myClasses = isAdmin ? allClasses : teacherClasses(user)
   const mySubjectIds = isAdmin
     ? subjects.map(s => s.id)
     : [...new Set((user?.assignments || []).map(a => a.subject_id))]
@@ -347,7 +373,9 @@ function Terms({ user, students = [], showToast, onTermChanged }) {
   // ── Setup term fees ──
   const handleSetupFees = async () => {
     setSaving(true)
-    const res = await setupTermFees(selectedTerm, classFees)
+    // Send a fee for every class (GH₵600 for any the admin didn't change)
+    const fees = Object.fromEntries(allClasses.map(c => [c, classFees[c] ?? 600]))
+    const res = await setupTermFees(selectedTerm, fees)
     setSaving(false)
     // If the server said no, show why and keep the setup form open
     if (res.error) {
@@ -469,7 +497,17 @@ function Terms({ user, students = [], showToast, onTermChanged }) {
                 <p className="text-sm text-slate-500">{currentTermName}</p>
               </div>
               {isAdmin && (
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  {/* Download the fee list as a PDF (uses the filters above the table) */}
+                  {fees.length > 0 && (
+                    <button
+                      onClick={() => generateFeesReport(filteredFees, `${currentTermName} ${selectedYearObj?.year || ""}`.trim())}
+                      className="btn-secondary"
+                      title="Download the fee list shown below as a PDF"
+                    >
+                      <FileDown size={17} aria-hidden="true" /> Export PDF
+                    </button>
+                  )}
                   <button onClick={() => setShowSetupModal(true)} className="btn-secondary">
                     <Settings2 size={17} aria-hidden="true" /> Setup fees
                   </button>
@@ -600,11 +638,19 @@ function Terms({ user, students = [], showToast, onTermChanged }) {
                 <h2 className="text-base font-semibold text-slate-800">Assessments</h2>
                 <p className="text-sm text-slate-500">{currentTermName}</p>
               </div>
-              {canEnterScores && (
-                <button onClick={() => openAssessment()} className="btn-primary self-start sm:self-auto">
-                  <Plus size={17} aria-hidden="true" /> {isAdmin ? "Add assessment" : "Add score"}
-                </button>
-              )}
+              <div className="flex flex-wrap gap-2 self-start sm:self-auto">
+                {/* Report cards for a whole class — admins only (they include fees) */}
+                {isAdmin && (
+                  <button onClick={() => setShowReportModal(true)} className="btn-secondary">
+                    <FileText size={17} aria-hidden="true" /> Report cards
+                  </button>
+                )}
+                {canEnterScores && (
+                  <button onClick={() => openAssessment()} className="btn-primary">
+                    <Plus size={17} aria-hidden="true" /> {isAdmin ? "Add assessment" : "Add score"}
+                  </button>
+                )}
+              </div>
             </div>
 
             <Toolbar search={search} setSearch={setSearch} classFilter={classFilter} setClassFilter={setClassFilter} classOptions={myClasses}>
@@ -690,6 +736,44 @@ function Terms({ user, students = [], showToast, onTermChanged }) {
 
       {/* ═════════════ POP-UP FORMS ═════════════ */}
 
+      {/* Report cards for a class */}
+      {showReportModal && (
+        <Modal
+          title="Report cards"
+          subtitle={`One page per student for ${currentTermName} · ${selectedYearObj?.year || ""}`}
+          onClose={() => setShowReportModal(false)}
+          width="440px"
+        >
+          <Field label="Class">
+            <select
+              value={reportClass}
+              onChange={(e) => setReportClass(e.target.value)}
+              className="input-base"
+            >
+              <option value="">All classes ({students.length} students)</option>
+              {allClasses.filter(c => students.some(s => s.cls === c)).map(c => (
+                <option key={c} value={c}>
+                  {c} ({students.filter(s => s.cls === c).length} students)
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <p className="text-sm text-slate-500 -mt-1 mb-2">
+            Each report card shows the student's scores and grades, position in class,
+            fees for the term, and space for remarks and signatures.
+          </p>
+
+          <div className="flex gap-2 justify-end mt-6 pt-4 border-t border-slate-100">
+            <button onClick={() => setShowReportModal(false)} className="btn-secondary">Cancel</button>
+            <button onClick={handlePrintReportCards} disabled={saving} className="btn-primary">
+              <FileDown size={17} aria-hidden="true" />
+              {saving ? "Preparing..." : "Download PDF"}
+            </button>
+          </div>
+        </Modal>
+      )}
+
       {/* Academic years manager */}
       {showYears && (
         <YearsManager
@@ -708,7 +792,7 @@ function Terms({ user, students = [], showToast, onTermChanged }) {
           width="480px"
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {CLASSES.map(cls => (
+            {allClasses.map(cls => (
               <label key={cls} className="block">
                 <span className="text-sm font-medium text-slate-700 mb-1.5 block">{cls}</span>
                 <div className="relative">
@@ -717,7 +801,7 @@ function Terms({ user, students = [], showToast, onTermChanged }) {
                     type="number"
                     min="0"
                     step="1"
-                    value={classFees[cls]}
+                    value={classFees[cls] ?? 600}
                     onChange={(e) => setClassFees({ ...classFees, [cls]: parseInt(e.target.value) || 0 })}
                     className="input-base pl-12 tabular-nums"
                   />

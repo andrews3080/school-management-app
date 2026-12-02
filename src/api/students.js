@@ -100,6 +100,13 @@ export const addSubject    = (name)     => request("/terms/subjects", { method: 
 export const renameSubject = (id, name) => request(`/terms/subjects/${id}`, { method: "PUT", body: { name } })
 export const deleteSubject = (id)       => request(`/terms/subjects/${id}`, { method: "DELETE" })
 export const getClassSummary = ()      => requestList("/terms/class-summary")
+
+// CLASSES (KG 1, Class 1, JHS 1, ...) — list for everyone, changes for admins only
+export const getClasses     = ()         => requestList("/classes")
+export const addClass       = (name)     => request("/classes", { method: "POST", body: { name } })
+export const renameClass    = (id, name) => request(`/classes/${id}`, { method: "PUT", body: { name } })
+export const deleteClass    = (id)       => request(`/classes/${id}`, { method: "DELETE" })
+export const reorderClasses = (ids)      => request("/classes/order", { method: "PUT", body: { ids } })
 export const getTermStats   = ()       => request("/terms/stats")
 
 export const setupTermFees = (termId, classFees) =>

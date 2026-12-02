@@ -216,6 +216,7 @@ function Users({ user, showToast, onAddUser, refreshKey }) {
       {confirmId && (
         <ConfirmModal
           message={`${confirmName}'s account will be permanently deleted.`}
+          confirmText={`delete ${confirmName}`}
           onConfirm={handleConfirmDelete}
           onCancel={() => { setConfirmId(null); setConfirmName("") }}
         />

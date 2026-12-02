@@ -2,8 +2,8 @@
 // Values shared by many pages. Change them HERE only.
 // ─────────────────────────────────────────────
 
-// All classes in the school. To add e.g. "JHS 1", just add it to this list.
-export const CLASSES = ["Class 1", "Class 2", "Class 3", "Class 4", "Class 5", "Class 6"]
+// The school's classes are NOT listed here any more: admins manage them on
+// the Classes page, and pages get them with useClasses() (utils/useClasses.js).
 
 // The database sends money as text (e.g. "1500.00"), so turn it into a number first
 export const num = (v) => Number(v) || 0
@@ -36,9 +36,11 @@ export const feeStatusStyles = {
 //   [{ cls: "Class 3", subject_id: 1, subject_name: "Mathematics" }, ...]
 // ─────────────────────────────────────────────
 
-// Classes a teacher teaches in, e.g. ["Class 3", "Class 4"]
+// Classes a teacher teaches in, e.g. ["KG 1", "Class 3"]
+// (No .sort(): the server already sends assignments in the admin's class
+//  order, and sorting A–Z would put "JHS 1" before "KG 1".)
 export const teacherClasses = (user) =>
-  [...new Set((user?.assignments || []).map(a => a.cls))].sort()
+  [...new Set((user?.assignments || []).map(a => a.cls))]
 
 // Subjects a teacher teaches in ONE class: [{ subject_id, subject_name }, ...]
 export const teacherSubjectsIn = (user, cls) =>

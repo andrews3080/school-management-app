@@ -1,16 +1,18 @@
 import { useState, useEffect } from "react"
-import { Search, Plus, Pencil, Trash2, Phone, UsersRound, UserRound, CircleCheck, CircleAlert, SearchX } from "lucide-react"
+import { Search, Plus, Pencil, Trash2, Phone, UsersRound, UserRound, CircleCheck, CircleAlert, SearchX, FileText } from "lucide-react"
+import { downloadReportCards } from "../utils/reportCard"
 import ConfirmModal from "../components/ConfirmModal"
 import Modal from "../components/Modal"
 import Field from "../components/Field"
 import StatCard from "../components/StatCard"
 import { addStudent, updateStudent, deleteStudent, getTermFees } from "../api/students"
+import { useClasses } from "../utils/useClasses"
 import {
-  CLASSES, cedis, num, feeStatus, feeStatusStyles, initials, avatarColor, teacherClasses,
+  cedis, num, feeStatus, feeStatusStyles, initials, avatarColor, teacherClasses,
 } from "../utils/constants"
 
 const emptyForm = {
-  fname: "", lname: "", cls: CLASSES[0],
+  fname: "", lname: "", cls: "",   // "" = first class in the list (classes load from the server)
   gender: "Male", contact: "",
 }
 
@@ -34,7 +36,9 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
   const [confirmId, setConfirmId]       = useState(null)
   const [confirmName, setConfirmName]   = useState("")
   const [feesByStudent, setFeesByStudent] = useState({})  // { studentId: term_fees record }
+  const [printingId, setPrintingId]       = useState(null) // student whose report card is being made
   const isAdmin = user?.role === "admin"
+  const allClasses = useClasses()   // every class in the school, in the admin's order
 
   // ── Load this term's fees so each student's badge is correct ──
   // (uses term_fees, NOT the old fees_due/fees_paid columns on students)
@@ -68,7 +72,7 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
   const owingCount = students.filter(s => ["partial", "unpaid"].includes(feeStatus(feesByStudent[s.id]))).length
 
   // Teachers only see (and filter by) the classes they teach in
-  const classOptions = isAdmin ? CLASSES : teacherClasses(user)
+  const classOptions = isAdmin ? allClasses : teacherClasses(user)
   const boys  = students.filter(s => s.gender === "Male").length
   const girls = students.filter(s => s.gender === "Female").length
 
@@ -104,7 +108,7 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
     const payload = {
       fname:   form.fname.trim(),
       lname:   form.lname.trim(),
-      cls:     form.cls,
+      cls:     form.cls || allClasses[0],
       gender:  form.gender,
       contact: form.contact.trim(),
     }
@@ -157,6 +161,19 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
     }
     setConfirmId(null)
     setConfirmName("")
+  }
+
+  // Download one student's report card for the current term (PDF)
+  const handleReportCard = async (s) => {
+    if (!currentTerm) {
+      showToast("Set a current term first (Fees & Terms → Academic years)", "error")
+      return
+    }
+    setPrintingId(s.id)
+    const res = await downloadReportCards({ students: [s], term: currentTerm })
+    setPrintingId(null)
+    if (res.error) showToast(res.error, "error")
+    else showToast(`Report card downloaded for ${s.fname} ${s.lname}`)
   }
 
   // Open edit form with the student's details filled in
@@ -344,6 +361,15 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
                       <td className="px-5 py-3.5">
                         <div className="flex items-center justify-end gap-1">
                           <button
+                            onClick={() => handleReportCard(s)}
+                            disabled={printingId === s.id}
+                            aria-label={`Download report card for ${s.fname} ${s.lname}`}
+                            title={currentTerm ? `Report card (${currentTerm.name})` : "Report card"}
+                            className="p-2 rounded-lg text-slate-500 hover:text-teal-700 hover:bg-teal-50 transition-colors disabled:opacity-40"
+                          >
+                            <FileText size={17} />
+                          </button>
+                          <button
                             onClick={() => handleEdit(s)}
                             aria-label={`Edit ${s.fname} ${s.lname}`}
                             title="Edit"
@@ -409,8 +435,8 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
             <Field label="Class">
-              <select name="cls" value={form.cls} onChange={handleChange} className="input-base">
-                {CLASSES.map(c => <option key={c}>{c}</option>)}
+              <select name="cls" value={form.cls || allClasses[0] || ""} onChange={handleChange} className="input-base">
+                {allClasses.map(c => <option key={c}>{c}</option>)}
               </select>
             </Field>
             <Field label="Gender">
@@ -446,7 +472,8 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
       {/* ── Confirm delete ── */}
       {confirmId && (
         <ConfirmModal
-          message={`${confirmName} will be permanently removed from the system.`}
+          message={`${confirmName} will be permanently removed from the system, along with their fee records and scores.`}
+          confirmText={`delete ${confirmName}`}
           onConfirm={handleConfirmDelete}
           onCancel={() => { setConfirmId(null); setConfirmName("") }}
         />

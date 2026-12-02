@@ -209,6 +209,7 @@ function Subjects({ showToast }) {
       {confirm && (
         <ConfirmModal
           message={`${confirm.name} will be removed${confirm.teacher_count ? `, and ${confirm.teacher_count} teacher(s) will no longer be assigned to it` : ""}.`}
+          confirmText={`delete ${confirm.name}`}
           onConfirm={handleDelete}
           onCancel={() => setConfirm(null)}
         />
