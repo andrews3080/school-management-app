@@ -1,7 +1,7 @@
 import jsPDF from "jspdf"
 import autoTable from "jspdf-autotable"
 import { getSubjects, getTermAssessments, getTermFees, getAttendanceSummary } from "../api/students"
-import { CLASS_MAX, EXAM_MAX, ageFrom } from "./constants"
+import { CLASS_MAX, EXAM_MAX, ageFrom, APP_NAME } from "./constants"
 
 // ─────────────────────────────────────────────
 // Report cards (PDF) — one A4 page per student, for one term.
@@ -15,7 +15,7 @@ import { CLASS_MAX, EXAM_MAX, ageFrom } from "./constants"
 // ─────────────────────────────────────────────
 
 // ✏️ Your school's name, shown at the top of every report card
-export const SCHOOL_NAME = "EduTrack School"
+export const SCHOOL_NAME = "AsSK-Tec Demo School"
 
 // Same grading as the server (routes/terms.js)
 const gradeFor = (score) =>
@@ -131,14 +131,16 @@ const drawReportCard = (doc, { student, term, subjects, scores, fee, rank, atten
     if (!a) return [i + 1, s.name, "—", "—", "—", "—", "Not assessed"]
     const score = Number(a.score) || 0
     const grade = a.grade || gradeFor(score)
-    return [i + 1, s.name, fmt(a.class_score), fmt(a.exam_score), fmt(score), grade, a.remarks || gradeMeaning[grade]]
+    // Each subject can have its own split (chosen by its teacher), so show the maximum too: "32/40"
+    const part = (v, max) => (v == null ? "—" : `${fmt(v)}/${fmt(max)}`)
+    return [i + 1, s.name, part(a.class_score, a.class_max ?? CLASS_MAX), part(a.exam_score, a.exam_max ?? EXAM_MAX), fmt(score), grade, a.remarks || gradeMeaning[grade]]
   })
   const total = scores.reduce((s, a) => s + (Number(a.score) || 0), 0)
 
   autoTable(doc, {
     startY: y + 56,
     margin: { left: M, right: M },
-    head: [["#", "Subject", `Class (${CLASS_MAX})`, `Exam (${EXAM_MAX})`, "Total (100)", "Grade", "Remarks"]],
+    head: [["#", "Subject", "Class score", "Exam score", "Total (100)", "Grade", "Remarks"]],
     body: rows,
     foot: [["", "Total", "", "", fmt(total), "", `${scores.length} of ${subjects.length} subjects assessed`]],
     theme: "grid",
@@ -207,7 +209,7 @@ const drawReportCard = (doc, { student, term, subjects, scores, fee, rank, atten
 
   // ── Footer ──
   doc.setFontSize(8)
-  doc.text(`${SCHOOL_NAME}  |  Generated with EduTrack`, M, doc.internal.pageSize.getHeight() - 10)
+  doc.text(`${SCHOOL_NAME}  |  Generated with ${APP_NAME}`, M, doc.internal.pageSize.getHeight() - 10)
 }
 
 // ─────────────────────────────────────────────

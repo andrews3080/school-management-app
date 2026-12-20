@@ -2,6 +2,7 @@ import {
   LayoutDashboard, Users, School, Wallet, ClipboardList, BookOpen, CalendarCheck,
   UserCog, UserPlus, CircleUser, LogOut, GraduationCap, X,
 } from "lucide-react"
+import { APP_NAME, APP_TAGLINE } from "../utils/constants"
 
 // Main menu for admins
 const adminNav = [
@@ -91,8 +92,8 @@ function Sidebar({ activePage, onNavigate, user, onLogout, onRegister, open, onC
               <GraduationCap size={20} className="text-white" aria-hidden="true" />
             </div>
             <div>
-              <p className="font-display text-base font-semibold text-white leading-tight">EduTrack</p>
-              <p className="text-xs text-slate-500 leading-tight">School Management</p>
+              <p className="font-display text-base font-semibold text-white leading-tight">{APP_NAME}</p>
+              <p className="text-xs text-slate-500 leading-tight">{APP_TAGLINE}</p>
             </div>
           </div>
 

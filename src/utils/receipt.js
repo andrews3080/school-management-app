@@ -1,5 +1,6 @@
 import jsPDF from "jspdf"
 import { SCHOOL_NAME } from "./reportCard"
+import { APP_NAME } from "./constants"
 
 // ─────────────────────────────────────────────
 // Payment receipt (PDF, A5 = half an A4 sheet).
@@ -134,7 +135,7 @@ export const downloadReceipt = (payment, paidToDate) => {
   }
 
   doc.setFontSize(7.5); doc.setTextColor(...MUTED)
-  doc.text(`${SCHOOL_NAME}  |  Generated with EduTrack`, M, doc.internal.pageSize.getHeight() - 8)
+  doc.text(`${SCHOOL_NAME}  |  Generated with ${APP_NAME}`, M, doc.internal.pageSize.getHeight() - 8)
 
   doc.save(`Receipt-${payment.receipt_no}-${payment.fname}-${payment.lname}.pdf`.replace(/\s+/g, "-"))
 }

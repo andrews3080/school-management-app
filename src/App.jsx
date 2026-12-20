@@ -15,6 +15,7 @@ import Subjects from "./pages/Subjects"
 import Attendance from "./pages/Attendance"
 import NotificationBell from "./components/NotificationBell"
 import { Menu, CalendarDays } from "lucide-react"
+import { APP_NAME } from "./utils/constants"
 
 // Name shown in the top bar for each page
 const pageTitles = {
@@ -129,7 +130,7 @@ function App() {
   if (loading) return (
     <div className="flex h-screen flex-col items-center justify-center gap-3 bg-slate-50">
       <div className="w-10 h-10 rounded-full border-4 border-brand-100 border-t-brand-600 animate-spin" />
-      <p className="text-slate-500 text-sm">Loading EduTrack...</p>
+      <p className="text-slate-500 text-sm">Loading {APP_NAME}...</p>
     </div>
   )
 

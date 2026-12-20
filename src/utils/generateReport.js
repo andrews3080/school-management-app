@@ -1,10 +1,11 @@
 import jsPDF from "jspdf"
 import autoTable from "jspdf-autotable"
+import { APP_NAME, APP_TAGLINE } from "./constants"
 
 const addHeaderFooter = (doc, title, subtitle) => {
   doc.setFontSize(18)
   doc.setFont("helvetica", "bold")
-  doc.text("EduTrack", 14, 20)
+  doc.text(APP_NAME, 14, 20)
 
   doc.setFontSize(12)
   doc.setFont("helvetica", "normal")
@@ -24,7 +25,7 @@ const addFooter = (doc) => {
     doc.setFontSize(8)
     doc.setTextColor(150)
     doc.text(
-      `Page ${i} of ${pageCount} — EduTrack School Management`,
+      `Page ${i} of ${pageCount} — ${APP_NAME} ${APP_TAGLINE}`,
       14,
       doc.internal.pageSize.height - 10
     )
@@ -71,7 +72,7 @@ export const generateFeesReport = (fees, termName) => {
   })
 
   addFooter(doc)
-  doc.save(`EduTrack-Fees-Report-${termName || "Term"}.pdf`)
+  doc.save(`${APP_NAME.replace(/\s+/g, "-")}-Fees-Report-${termName || "Term"}.pdf`)
 }
 
 export const generateClassReport = (classes) => {
@@ -110,5 +111,5 @@ export const generateClassReport = (classes) => {
   })
 
   addFooter(doc)
-  doc.save("EduTrack-Class-Summary-Report.pdf")
+  doc.save(`${APP_NAME.replace(/\s+/g, "-")}-Class-Summary-Report.pdf`)
 }

@@ -2,6 +2,7 @@ import { useState } from "react"
 import Field from "../components/Field"
 import { registerUser } from "../api/students"
 import { UserPlus } from "lucide-react"
+import { APP_NAME } from "../utils/constants"
 
 function Register({ onBack }) {
   const [form, setForm]       = useState({ name: "", email: "", password: "", confirmPassword: "", role: "teacher" })
@@ -55,7 +56,7 @@ function Register({ onBack }) {
           </div>
           <div>
             <h1 className="text-xl font-semibold text-slate-800">Create Account</h1>
-            <p className="text-sm text-slate-500 mt-0.5">Add a new teacher or admin to EduTrack</p>
+            <p className="text-sm text-slate-500 mt-0.5">Add a new teacher or admin to {APP_NAME}</p>
           </div>
         </div>
 
@@ -90,7 +91,7 @@ function Register({ onBack }) {
     type="email"
     value={form.email}
     onChange={handleChange}
-    placeholder="kofi@edutrack.com"
+    placeholder="kofi@school.com"
     className="input-base"
   />
 </Field>

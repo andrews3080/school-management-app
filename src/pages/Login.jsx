@@ -2,10 +2,11 @@ import { useState } from "react"
 import { GraduationCap, Mail, Lock, Eye, EyeOff, CircleAlert, ArrowRight } from "lucide-react"
 import { loginUser } from "../api/students"
 import LoginShowcase from "../components/LoginShowcase"
+import { APP_NAME, APP_TAGLINE } from "../utils/constants"
 
 // ─────────────────────────────────────────────
 // Login page
-//   Left half  → slideshow about EduTrack (src/components/LoginShowcase.jsx)
+//   Left half  → slideshow about the app (src/components/LoginShowcase.jsx)
 //   Right half → the sign-in form
 // ─────────────────────────────────────────────
 function Login({ onLogin }) {
@@ -61,8 +62,8 @@ function Login({ onLogin }) {
               <GraduationCap size={24} className="text-white" aria-hidden="true" />
             </div>
             <div>
-              <p className="font-display text-xl font-semibold text-slate-900 leading-tight">EduTrack</p>
-              <p className="text-slate-500 text-sm">School Management System</p>
+              <p className="font-display text-xl font-semibold text-slate-900 leading-tight">{APP_NAME}</p>
+              <p className="text-slate-500 text-sm">{APP_TAGLINE}</p>
             </div>
           </div>
 
@@ -88,7 +89,7 @@ function Login({ onLogin }) {
                   type="email"
                   value={form.email}
                   onChange={handleChange}
-                  placeholder="you@edutrack.com"
+                  placeholder="you@school.com"
                   autoComplete="email"
                   autoFocus
                   className="input-base pl-10 py-3"

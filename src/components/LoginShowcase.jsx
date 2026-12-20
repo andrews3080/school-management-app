@@ -3,6 +3,7 @@ import {
   GraduationCap, UsersRound, CalendarDays, Wallet, ClipboardList, ShieldCheck,
   Quote, BookOpen, Award, TrendingUp,
 } from "lucide-react"
+import { APP_NAME, APP_TAGLINE } from "../utils/constants"
 
 // ─────────────────────────────────────────────
 // LoginShowcase — the left half of the login page.
@@ -297,7 +298,7 @@ function LoginShowcase() {
   // The list of slides: how long each stays (seconds) + what it shows.
   // (title is read out to screen readers)
   const slides = [
-    { title: "EduTrack dashboard",      seconds: TIMES.dashboard, render: () => <DashboardSlide tilt={tilt} /> },
+    { title: `${APP_NAME} dashboard`,      seconds: TIMES.dashboard, render: () => <DashboardSlide tilt={tilt} /> },
     { title: "Quote by Nelson Mandela", seconds: TIMES.quote,     render: () => <QuoteSlide /> },
     {
       title: "Students",
@@ -402,7 +403,7 @@ function LoginShowcase() {
       className="hidden lg:block lg:w-1/2 relative overflow-hidden bg-slate-950"
       role="region"
       aria-roledescription="carousel"
-      aria-label="About EduTrack"
+      aria-label={`About ${APP_NAME}`}
     >
       {/* All slides are stacked; only the active one is visible */}
       {slides.map((s, i) => {
@@ -428,8 +429,8 @@ function LoginShowcase() {
           <GraduationCap size={24} className="text-white" aria-hidden="true" />
         </div>
         <div>
-          <p className="font-display text-xl font-semibold text-white leading-tight">EduTrack</p>
-          <p className="text-blue-200 text-sm">School Management System</p>
+          <p className="font-display text-xl font-semibold text-white leading-tight">{APP_NAME}</p>
+          <p className="text-blue-200 text-sm">{APP_TAGLINE}</p>
         </div>
       </div>
 

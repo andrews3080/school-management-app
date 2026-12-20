@@ -2,13 +2,29 @@
 // Values shared by many pages. Change them HERE only.
 // ─────────────────────────────────────────────
 
+// ✏️ The app's brand — shown on the login page, sidebar, browser tab and PDFs.
+//    Change it here (and the <title> in index.html) to rename the app.
+export const APP_NAME    = "AsSK-Tec"
+export const APP_TAGLINE = "School Management System"
+
 // The school's classes are NOT listed here any more: admins manage them on
 // the Classes page, and pages get them with useClasses() (utils/useClasses.js).
 
-// ✏️ Class score + exam score = total out of 100.
-//    Must match CLASS_MAX / EXAM_MAX in the backend's helpers/grading.js.
+// Class score + exam score = total out of 100.
+// Teachers choose the split for each subject + class + term ("Score split" on
+// the Assessments page). These are only the DEFAULT when none is chosen —
+// they match DEFAULT_CLASS_MAX / DEFAULT_EXAM_MAX in the backend's helpers/grading.js.
 export const CLASS_MAX = 30
 export const EXAM_MAX  = 70
+
+// The split for one subject in one class, from the list of saved splits
+// → { classMax, examMax }  (falls back to the default 30 + 70)
+export const splitFor = (settings, cls, subjectId) => {
+  const s = (settings || []).find(x => x.cls === cls && Number(x.subject_id) === Number(subjectId))
+  return s
+    ? { classMax: Number(s.class_max), examMax: Number(s.exam_max) }
+    : { classMax: CLASS_MAX, examMax: EXAM_MAX }
+}
 
 // Age in years from a date of birth ("2016-03-14" → 10), or null
 export const ageFrom = (dob) => {

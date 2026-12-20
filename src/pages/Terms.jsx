@@ -2,17 +2,18 @@ import { useState, useEffect } from "react"
 import {
   Wallet, ClipboardList, Settings2, HandCoins, Banknote, CircleAlert, Percent,
   Plus, Search, SearchX, BookOpen, Award, CalendarRange, History, Pencil,
-  FileText, FileDown, CircleCheck, Receipt,
+  FileText, FileDown, CircleCheck, Receipt, SlidersHorizontal,
 } from "lucide-react"
 import YearsManager from "../components/YearsManager"
 import PaymentHistory from "../components/PaymentHistory"
+import ScoreSplitModal from "../components/ScoreSplitModal"
 import { downloadReportCards } from "../utils/reportCard"
 import { downloadReceipt } from "../utils/receipt"
 import { generateFeesReport } from "../utils/generateReport"
 import {
   getYears, getTerms, getSubjects,
   getTermFees, setupTermFees, recordPayment,
-  getTermAssessments, saveAssessment,
+  getTermAssessments, saveAssessment, getScoreSettings,
 } from "../api/students"
 import Modal from "../components/Modal"
 import Field from "../components/Field"
@@ -20,7 +21,7 @@ import StatCard from "../components/StatCard"
 import { useClasses } from "../utils/useClasses"
 import {
   num, cedis, feeStatus, feeStatusStyles, initials, avatarColor,
-  teacherClasses, teacherSubjectsIn, CLASS_MAX, EXAM_MAX,
+  teacherClasses, teacherSubjectsIn, CLASS_MAX, EXAM_MAX, splitFor,
 } from "../utils/constants"
 
 // Badge colors for grades A–F
@@ -32,7 +33,7 @@ const gradeStyles = {
 }
 const gradeStyle = (g) => gradeStyles[g] || "bg-red-50 text-red-700 ring-red-600/20"
 
-// classScore is out of CLASS_MAX (30), examScore out of EXAM_MAX (70) → total out of 100
+// classScore + examScore = total out of 100 (the split is chosen per subject + class: "Score split")
 const emptyAssessForm = { studentId: "", subjectId: "", classScore: "", examScore: "", remarks: "" }
 
 // ─────────────────────────────────────────────
@@ -123,6 +124,8 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
   // Data for the selected term
   const [fees, setFees]               = useState([])
   const [assessments, setAssessments] = useState([])
+  const [scoreSettings, setScoreSettings] = useState([])   // saved class/exam splits this term
+  const [showSplitModal, setShowSplitModal] = useState(false)
   const [loading, setLoading]         = useState(false)
 
   // Filters (shared by both tabs)
@@ -232,12 +235,14 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
   // ── 4. Load fees (admins only) and assessments when the term changes ──
   const loadTermData = async () => {
     setLoading(true)
-    const [f, a] = await Promise.all([
+    const [f, a, splits] = await Promise.all([
       isAdmin ? getTermFees(selectedTerm) : [],   // teachers get no fee information
       getTermAssessments(selectedTerm),           // server only sends a teacher their subjects
+      getScoreSettings(selectedTerm),             // class % / exam % chosen per subject + class
     ])
     setFees(f)
     setAssessments(a)
+    setScoreSettings(splits.settings || [])
     setLoading(false)
   }
 
@@ -289,6 +294,17 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
     : isAdmin
       ? subjects
       : teacherSubjectsIn(user, formStudent.cls).map(a => ({ id: a.subject_id, name: a.subject_name }))
+
+  // The split for the subject + class picked in the form (default 30 / 70)
+  const formSplit = formStudent && assessForm.subjectId
+    ? splitFor(scoreSettings, formStudent.cls, assessForm.subjectId)
+    : { classMax: CLASS_MAX, examMax: EXAM_MAX }
+
+  // Subject + class pairs this user may set a split for
+  // (teacher: what they teach; admin: every class × every subject)
+  const splitChoices = isAdmin
+    ? allClasses.flatMap(c => subjects.map(s => ({ cls: c, subject_id: s.id, subject_name: s.name })))
+    : (user?.assignments || [])
 
   // Open the assessment form — empty, or filled in to edit an existing score
   const openAssessment = (a = null) => {
@@ -376,12 +392,13 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
     }
     const classScore = parseFloat(assessForm.classScore)
     const examScore  = parseFloat(assessForm.examScore)
-    if (!(classScore >= 0 && classScore <= CLASS_MAX)) {
-      showToast(`Class score must be from 0 to ${CLASS_MAX}`, "error")
+    // Check against the split chosen for this subject + class
+    if (!(classScore >= 0 && classScore <= formSplit.classMax)) {
+      showToast(`Class score must be from 0 to ${formSplit.classMax}`, "error")
       return
     }
-    if (!(examScore >= 0 && examScore <= EXAM_MAX)) {
-      showToast(`Exam score must be from 0 to ${EXAM_MAX}`, "error")
+    if (!(examScore >= 0 && examScore <= formSplit.examMax)) {
+      showToast(`Exam score must be from 0 to ${formSplit.examMax}`, "error")
       return
     }
     setSaving(true)
@@ -698,6 +715,12 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
                     <FileText size={17} aria-hidden="true" /> Report cards
                   </button>
                 )}
+                {/* Choose the class % / exam % for a subject in a class */}
+                {canEnterScores && (
+                  <button onClick={() => setShowSplitModal(true)} className="btn-secondary">
+                    <SlidersHorizontal size={17} aria-hidden="true" /> Score split
+                  </button>
+                )}
                 {canEnterScores && (
                   <button onClick={() => openAssessment()} className="btn-primary">
                     <Plus size={17} aria-hidden="true" /> {isAdmin ? "Add assessment" : "Add score"}
@@ -705,6 +728,18 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
                 )}
               </div>
             </div>
+
+            {/* Custom splits set this term, as small chips */}
+            {scoreSettings.length > 0 && (
+              <div className="px-5 pt-3 flex flex-wrap gap-1.5">
+                {scoreSettings.map(s => (
+                  <span key={`${s.cls}-${s.subject_id}`} className="text-xs text-slate-600 bg-slate-100 px-2 py-1 rounded-lg">
+                    {s.subject_name} · {s.cls}: <span className="font-semibold text-slate-800">{num(s.class_max)} / {num(s.exam_max)}</span>
+                  </span>
+                ))}
+                <span className="text-xs text-slate-500 px-1 py-1">Others: {CLASS_MAX} / {EXAM_MAX}</span>
+              </div>
+            )}
 
             <Toolbar search={search} setSearch={setSearch} classFilter={classFilter} setClassFilter={setClassFilter} classOptions={myClasses}>
               {/* Subject filter */}
@@ -741,8 +776,8 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
                       <th className="px-5 py-3">Student</th>
                       <th className="px-5 py-3">Class</th>
                       <th className="px-5 py-3">Subject</th>
-                      <th className="px-5 py-3 text-center hidden sm:table-cell">Class /{CLASS_MAX}</th>
-                      <th className="px-5 py-3 text-center hidden sm:table-cell">Exam /{EXAM_MAX}</th>
+                      <th className="px-5 py-3 text-center hidden sm:table-cell">Class score</th>
+                      <th className="px-5 py-3 text-center hidden sm:table-cell">Exam score</th>
                       <th className="px-5 py-3">Total</th>
                       <th className="px-5 py-3">Grade</th>
                       <th className="px-5 py-3 hidden md:table-cell">Remarks</th>
@@ -757,10 +792,10 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
                         <td className="px-5 py-3.5 text-slate-700 whitespace-nowrap">{a.subject_name}</td>
                         {/* Older scores have no split → "—" */}
                         <td className="px-5 py-3.5 text-center text-slate-700 tabular-nums hidden sm:table-cell">
-                          {a.class_score != null ? num(a.class_score) : "—"}
+                          {a.class_score != null ? <>{num(a.class_score)}<span className="text-slate-400"> / {num(a.class_max ?? CLASS_MAX)}</span></> : "—"}
                         </td>
                         <td className="px-5 py-3.5 text-center text-slate-700 tabular-nums hidden sm:table-cell">
-                          {a.exam_score != null ? num(a.exam_score) : "—"}
+                          {a.exam_score != null ? <>{num(a.exam_score)}<span className="text-slate-400"> / {num(a.exam_max ?? EXAM_MAX)}</span></> : "—"}
                         </td>
                         <td className="px-5 py-3.5 min-w-32">
                           <p className="font-semibold text-slate-800 tabular-nums">{num(a.score)}%</p>
@@ -834,6 +869,20 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
             </button>
           </div>
         </Modal>
+      )}
+
+      {/* Class % / exam % for a subject in a class */}
+      {showSplitModal && (
+        <ScoreSplitModal
+          termId={selectedTerm}
+          termLabel={`${currentTermName} · ${selectedYearObj?.year || ""}`}
+          choices={splitChoices}
+          settings={scoreSettings}
+          assessments={assessments}
+          onClose={() => setShowSplitModal(false)}
+          onSaved={() => { setShowSplitModal(false); loadTermData() }}
+          showToast={showToast}
+        />
       )}
 
       {/* Academic years manager */}
@@ -1068,13 +1117,22 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
             </select>
           </Field>
 
+          {/* Which split applies (set with "Score split") */}
+          {formStudent && assessForm.subjectId && (
+            <p className="text-sm text-slate-500 -mt-1 mb-3">
+              Split for this subject in {formStudent.cls}:{" "}
+              <span className="font-semibold text-slate-800">{formSplit.classMax} / {formSplit.examMax}</span>
+              {" "}(change it with <span className="font-semibold">Score split</span>)
+            </p>
+          )}
+
           {/* Class score + exam score → total and grade shown live */}
           <div className="grid grid-cols-2 gap-x-3">
-            <Field label={`Class score (out of ${CLASS_MAX})`}>
+            <Field label={`Class score (out of ${formSplit.classMax})`}>
               <input
                 type="number"
                 min="0"
-                max={CLASS_MAX}
+                max={formSplit.classMax}
                 step="0.5"
                 value={assessForm.classScore}
                 onChange={(e) => setAssessForm({ ...assessForm, classScore: e.target.value })}
@@ -1082,11 +1140,11 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
                 className="input-base tabular-nums"
               />
             </Field>
-            <Field label={`Exam score (out of ${EXAM_MAX})`}>
+            <Field label={`Exam score (out of ${formSplit.examMax})`}>
               <input
                 type="number"
                 min="0"
-                max={EXAM_MAX}
+                max={formSplit.examMax}
                 step="0.5"
                 value={assessForm.examScore}
                 onChange={(e) => setAssessForm({ ...assessForm, examScore: e.target.value })}
@@ -1100,7 +1158,7 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
           {(assessForm.classScore !== "" || assessForm.examScore !== "") && (() => {
             const total = num(assessForm.classScore) + num(assessForm.examScore)
             const grade = total >= 80 ? "A" : total >= 70 ? "B" : total >= 60 ? "C" : total >= 50 ? "D" : "F"
-            const over  = num(assessForm.classScore) > CLASS_MAX || num(assessForm.examScore) > EXAM_MAX
+            const over  = num(assessForm.classScore) > formSplit.classMax || num(assessForm.examScore) > formSplit.examMax
             return (
               <div className={`-mt-1 mb-4 flex items-center justify-between rounded-xl px-4 py-2.5 ${over ? "bg-red-50 text-red-700" : "bg-slate-50"}`}>
                 <span className="text-sm text-slate-600">{over ? "A score is above its maximum" : "Total"}</span>

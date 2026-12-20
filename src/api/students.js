@@ -137,6 +137,13 @@ export const getTermAssessments = (termId) => requestList(`/terms/${termId}/asse
 export const saveAssessment = (termId, data) =>
   request(`/terms/${termId}/assessments`, { method: "POST", body: data })
 
+// SCORE SPLITS — class % / exam % per subject + class + term (set by the teacher)
+// → { default: { class_max, exam_max }, settings: [{ cls, subject_id, class_max, exam_max, ... }] }
+export const getScoreSettings = (termId) => request(`/terms/${termId}/score-settings`)
+// Changing it rescales scores already entered (the result says how many)
+export const setScoreSplit = (termId, cls, subjectId, classMax) =>
+  request(`/terms/${termId}/score-settings`, { method: "PUT", body: { cls, subjectId, classMax } })
+
 export const getStudentAssessments = (termId, studentId) =>
   requestList(`/terms/${termId}/assessments/${studentId}`)
 
