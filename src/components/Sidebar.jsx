@@ -1,5 +1,5 @@
 import {
-  LayoutDashboard, Users, School, Wallet, ClipboardList, BookOpen,
+  LayoutDashboard, Users, School, Wallet, ClipboardList, BookOpen, CalendarCheck,
   UserCog, UserPlus, CircleUser, LogOut, GraduationCap, X,
 } from "lucide-react"
 
@@ -9,6 +9,7 @@ const adminNav = [
   { id: "students",  label: "Students",     icon: Users },
   { id: "classes",   label: "Classes",      icon: School },
   { id: "terms",     label: "Fees & Terms", icon: Wallet },
+  { id: "attendance", label: "Attendance",  icon: CalendarCheck },
 ]
 
 // Main menu for teachers — no fee pages
@@ -16,6 +17,7 @@ const teacherNav = [
   { id: "dashboard", label: "Dashboard",   icon: LayoutDashboard },
   { id: "students",  label: "My Students", icon: Users },
   { id: "terms",     label: "Assessments", icon: ClipboardList },
+  { id: "attendance", label: "Attendance", icon: CalendarCheck },
 ]
 
 // ─────────────────────────────────────────────
@@ -105,7 +107,8 @@ function Sidebar({ activePage, onNavigate, user, onLogout, onRegister, open, onC
         </div>
 
         {/* Menu */}
-        <nav className="flex-1 overflow-y-auto px-3 py-2" aria-label="Main menu">
+        {/* no-scrollbar: still scrolls on short screens, but the bar is hidden */}
+        <nav className="flex-1 overflow-y-auto no-scrollbar px-3 py-2" aria-label="Main menu">
           <SectionLabel>Menu</SectionLabel>
           <div className="space-y-1">
             {(isAdmin ? adminNav : teacherNav).map(item => (

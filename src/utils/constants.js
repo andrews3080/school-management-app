@@ -5,6 +5,20 @@
 // The school's classes are NOT listed here any more: admins manage them on
 // the Classes page, and pages get them with useClasses() (utils/useClasses.js).
 
+// ✏️ Class score + exam score = total out of 100.
+//    Must match CLASS_MAX / EXAM_MAX in the backend's helpers/grading.js.
+export const CLASS_MAX = 30
+export const EXAM_MAX  = 70
+
+// Age in years from a date of birth ("2016-03-14" → 10), or null
+export const ageFrom = (dob) => {
+  if (!dob) return null
+  const d = new Date(dob), now = new Date()
+  let age = now.getFullYear() - d.getFullYear()
+  if (now < new Date(now.getFullYear(), d.getMonth(), d.getDate())) age--
+  return age
+}
+
 // The database sends money as text (e.g. "1500.00"), so turn it into a number first
 export const num = (v) => Number(v) || 0
 

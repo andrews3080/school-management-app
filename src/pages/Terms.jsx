@@ -2,14 +2,16 @@ import { useState, useEffect } from "react"
 import {
   Wallet, ClipboardList, Settings2, HandCoins, Banknote, CircleAlert, Percent,
   Plus, Search, SearchX, BookOpen, Award, CalendarRange, History, Pencil,
-  FileText, FileDown,
+  FileText, FileDown, CircleCheck, Receipt,
 } from "lucide-react"
 import YearsManager from "../components/YearsManager"
+import PaymentHistory from "../components/PaymentHistory"
 import { downloadReportCards } from "../utils/reportCard"
+import { downloadReceipt } from "../utils/receipt"
 import { generateFeesReport } from "../utils/generateReport"
 import {
   getYears, getTerms, getSubjects,
-  getTermFees, setupTermFees, recordTermPayment,
+  getTermFees, setupTermFees, recordPayment,
   getTermAssessments, saveAssessment,
 } from "../api/students"
 import Modal from "../components/Modal"
@@ -18,7 +20,7 @@ import StatCard from "../components/StatCard"
 import { useClasses } from "../utils/useClasses"
 import {
   num, cedis, feeStatus, feeStatusStyles, initials, avatarColor,
-  teacherClasses, teacherSubjectsIn,
+  teacherClasses, teacherSubjectsIn, CLASS_MAX, EXAM_MAX,
 } from "../utils/constants"
 
 // Badge colors for grades A–F
@@ -30,7 +32,8 @@ const gradeStyles = {
 }
 const gradeStyle = (g) => gradeStyles[g] || "bg-red-50 text-red-700 ring-red-600/20"
 
-const emptyAssessForm = { studentId: "", subjectId: "", score: "", remarks: "" }
+// classScore is out of CLASS_MAX (30), examScore out of EXAM_MAX (70) → total out of 100
+const emptyAssessForm = { studentId: "", subjectId: "", classScore: "", examScore: "", remarks: "" }
 
 // ─────────────────────────────────────────────
 // Small reusable pieces for this page
@@ -131,6 +134,13 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
   const [showFeeModal, setShowFeeModal]   = useState(false)
   const [selectedFee, setSelectedFee]     = useState(null)
   const [paymentAmount, setPaymentAmount] = useState("")
+  const [payMethod, setPayMethod]         = useState("Cash")
+  const [payReference, setPayReference]   = useState("")   // e.g. MoMo transaction ID
+  const [payNote, setPayNote]             = useState("")
+  const [lastReceipt, setLastReceipt]     = useState(null) // the payment just saved (shows "Download receipt")
+
+  // Payment history pop-up (one student, this term)
+  const [historyFee, setHistoryFee] = useState(null)
 
   // Add assessment form
   const [showAssessModal, setShowAssessModal] = useState(false)
@@ -283,7 +293,14 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
   // Open the assessment form — empty, or filled in to edit an existing score
   const openAssessment = (a = null) => {
     setAssessForm(a
-      ? { studentId: String(a.student_id), subjectId: String(a.subject_id), score: String(num(a.score)), remarks: a.remarks || "" }
+      ? {
+          studentId:  String(a.student_id),
+          subjectId:  String(a.subject_id),
+          // Older scores have only a total (no split) → boxes start empty
+          classScore: a.class_score != null ? String(num(a.class_score)) : "",
+          examScore:  a.exam_score  != null ? String(num(a.exam_score))  : "",
+          remarks:    a.remarks || "",
+        }
       : emptyAssessForm)
     setEditingAssessment(!!a)
     setShowAssessModal(true)
@@ -302,6 +319,10 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
   const openPayment = (fee = null) => {
     setSelectedFee(fee)
     setPaymentAmount("")
+    setPayMethod("Cash")
+    setPayReference("")
+    setPayNote("")
+    setLastReceipt(null)
     setShowFeeModal(true)
   }
 
@@ -328,34 +349,47 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
     }
 
     setSaving(true)
-    const res = await recordTermPayment(selectedTerm, selectedFee.student_id, amount)
+    const res = await recordPayment({
+      studentId: selectedFee.student_id,
+      termId:    selectedTerm,
+      amount,
+      method:    payMethod,
+      reference: payReference,
+      note:      payNote,
+    })
     setSaving(false)
     // If the server said no, show why and keep the payment form open
     if (res.error) {
       showToast(res.error, "error")
       return
     }
-    showToast(`${cedis(amount)} recorded for ${selectedFee.fname} ${selectedFee.lname}`)
-    setShowFeeModal(false)
+    showToast(`${cedis(amount)} recorded for ${selectedFee.fname} ${selectedFee.lname} (${res.receipt_no})`)
+    setLastReceipt(res)   // the form now shows "Payment recorded" + Download receipt
     loadTermData()
   }
 
   // ── Save assessment ──
   const handleSaveAssessment = async () => {
-    if (!assessForm.studentId || !assessForm.subjectId || assessForm.score === "") {
-      showToast("Please fill in all fields", "error")
+    if (!assessForm.studentId || !assessForm.subjectId || assessForm.classScore === "" || assessForm.examScore === "") {
+      showToast("Please fill in the student, subject, class score and exam score", "error")
       return
     }
-    const score = parseFloat(assessForm.score)
-    if (score < 0 || score > 100) {
-      showToast("Score must be between 0 and 100", "error")
+    const classScore = parseFloat(assessForm.classScore)
+    const examScore  = parseFloat(assessForm.examScore)
+    if (!(classScore >= 0 && classScore <= CLASS_MAX)) {
+      showToast(`Class score must be from 0 to ${CLASS_MAX}`, "error")
+      return
+    }
+    if (!(examScore >= 0 && examScore <= EXAM_MAX)) {
+      showToast(`Exam score must be from 0 to ${EXAM_MAX}`, "error")
       return
     }
     setSaving(true)
     const res = await saveAssessment(selectedTerm, {
       studentId: parseInt(assessForm.studentId),
       subjectId: parseInt(assessForm.subjectId),
-      score,
+      classScore,
+      examScore,
       remarks:   assessForm.remarks,
     })
     setSaving(false)
@@ -571,7 +605,15 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
                       const status  = feeStatus(f)
                       return (
                         <tr key={f.id} className="hover:bg-slate-50/70 transition-colors">
-                          <td className="px-5 py-3.5"><StudentCell person={f} /></td>
+                          <td className="px-5 py-3.5">
+                            <div className="flex items-center gap-2">
+                              <StudentCell person={f} />
+                              {/* Left the school — their fees for this term are still shown */}
+                              {f.status === "withdrawn" && (
+                                <span className="text-xs font-semibold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded-md">Withdrawn</span>
+                              )}
+                            </div>
+                          </td>
                           <td className="px-5 py-3.5"><ClassTag cls={f.cls} /></td>
                           <td className="px-5 py-3.5 text-right text-slate-700 tabular-nums">{cedis(due)}</td>
                           <td className="px-5 py-3.5 min-w-36">
@@ -592,15 +634,26 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
                             </span>
                           </td>
                           {isAdmin && (
-                            <td className="px-5 py-3.5 text-right">
-                              {balance > 0 && (
+                            <td className="px-5 py-3.5">
+                              <div className="flex items-center justify-end gap-1">
+                                {/* Every payment + receipts for this student */}
                                 <button
-                                  onClick={() => openPayment(f)}
-                                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-600 hover:text-brand-700 hover:bg-brand-50 px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap"
+                                  onClick={() => setHistoryFee(f)}
+                                  aria-label={`Payment history for ${f.fname} ${f.lname}`}
+                                  title="Payment history & receipts"
+                                  className="p-2 rounded-lg text-slate-500 hover:text-brand-600 hover:bg-brand-50 transition-colors"
                                 >
-                                  <HandCoins size={16} aria-hidden="true" /> Pay
+                                  <History size={17} />
                                 </button>
-                              )}
+                                {balance > 0 && (
+                                  <button
+                                    onClick={() => openPayment(f)}
+                                    className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-600 hover:text-brand-700 hover:bg-brand-50 px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap"
+                                  >
+                                    <HandCoins size={16} aria-hidden="true" /> Pay
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           )}
                         </tr>
@@ -688,7 +741,9 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
                       <th className="px-5 py-3">Student</th>
                       <th className="px-5 py-3">Class</th>
                       <th className="px-5 py-3">Subject</th>
-                      <th className="px-5 py-3">Score</th>
+                      <th className="px-5 py-3 text-center hidden sm:table-cell">Class /{CLASS_MAX}</th>
+                      <th className="px-5 py-3 text-center hidden sm:table-cell">Exam /{EXAM_MAX}</th>
+                      <th className="px-5 py-3">Total</th>
                       <th className="px-5 py-3">Grade</th>
                       <th className="px-5 py-3 hidden md:table-cell">Remarks</th>
                       {canEnterScores && <th className="px-5 py-3"><span className="sr-only">Actions</span></th>}
@@ -700,6 +755,13 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
                         <td className="px-5 py-3.5"><StudentCell person={a} /></td>
                         <td className="px-5 py-3.5"><ClassTag cls={a.cls} /></td>
                         <td className="px-5 py-3.5 text-slate-700 whitespace-nowrap">{a.subject_name}</td>
+                        {/* Older scores have no split → "—" */}
+                        <td className="px-5 py-3.5 text-center text-slate-700 tabular-nums hidden sm:table-cell">
+                          {a.class_score != null ? num(a.class_score) : "—"}
+                        </td>
+                        <td className="px-5 py-3.5 text-center text-slate-700 tabular-nums hidden sm:table-cell">
+                          {a.exam_score != null ? num(a.exam_score) : "—"}
+                        </td>
                         <td className="px-5 py-3.5 min-w-32">
                           <p className="font-semibold text-slate-800 tabular-nums">{num(a.score)}%</p>
                           <div className="h-1.5 w-24 bg-slate-100 rounded-full mt-1.5 overflow-hidden" aria-hidden="true">
@@ -822,11 +884,36 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
       {/* Record payment */}
       {showFeeModal && (
         <Modal
-          title="Record payment"
-          subtitle="Select a student and enter the amount received"
+          title={lastReceipt ? "Payment recorded" : "Record payment"}
+          subtitle={lastReceipt ? `Receipt ${lastReceipt.receipt_no}` : "Select a student and enter the amount received"}
           onClose={() => setShowFeeModal(false)}
-          width="440px"
+          width="460px"
         >
+          {lastReceipt ? (
+            // ── Saved: show a summary and the receipt button ──
+            <div className="text-center">
+              <div className="w-14 h-14 mx-auto rounded-full bg-green-50 ring-8 ring-green-50/50 flex items-center justify-center mb-4">
+                <CircleCheck size={28} className="text-green-600" aria-hidden="true" />
+              </div>
+              <p className="font-display text-3xl font-semibold text-slate-900">{cedis(lastReceipt.amount)}</p>
+              <p className="text-slate-600 mt-1">
+                from {lastReceipt.fname} {lastReceipt.lname} · {lastReceipt.method}
+              </p>
+              <p className="text-sm mt-3">
+                {num(lastReceipt.amount_due) - num(lastReceipt.total_paid) > 0
+                  ? <span className="text-red-600 font-semibold">Balance remaining: {cedis(num(lastReceipt.amount_due) - num(lastReceipt.total_paid))}</span>
+                  : <span className="text-green-700 font-semibold">Fees for this term are fully paid</span>}
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2 justify-center mt-6 pt-4 border-t border-slate-100">
+                <button onClick={() => openPayment()} className="btn-secondary">
+                  <Plus size={17} aria-hidden="true" /> Record another
+                </button>
+                <button onClick={() => downloadReceipt(lastReceipt)} className="btn-primary">
+                  <Receipt size={17} aria-hidden="true" /> Download receipt
+                </button>
+              </div>
+            </div>
+          ) : (<>
           <Field label="Student">
             <select
               value={selectedFee?.student_id || ""}
@@ -886,13 +973,58 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
             </button>
           )}
 
+          {/* How it was paid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
+            <Field label="Payment method">
+              <select value={payMethod} onChange={(e) => setPayMethod(e.target.value)} className="input-base">
+                <option>Cash</option>
+                <option>Mobile Money</option>
+                <option>Bank</option>
+                <option>Cheque</option>
+              </select>
+            </Field>
+            {payMethod !== "Cash" && (
+              <Field label={payMethod === "Mobile Money" ? "Transaction ID" : payMethod === "Cheque" ? "Cheque number" : "Reference"}>
+                <input
+                  value={payReference}
+                  onChange={(e) => setPayReference(e.target.value)}
+                  maxLength={100}
+                  placeholder={payMethod === "Mobile Money" ? "e.g. 1234567890" : "Optional"}
+                  className="input-base"
+                />
+              </Field>
+            )}
+          </div>
+
+          <Field label="Note (optional)">
+            <input
+              value={payNote}
+              onChange={(e) => setPayNote(e.target.value)}
+              placeholder="e.g. Paid by uncle"
+              className="input-base"
+            />
+          </Field>
+
           <div className="flex gap-2 justify-end mt-4 pt-4 border-t border-slate-100">
             <button onClick={() => setShowFeeModal(false)} className="btn-secondary">Cancel</button>
             <button onClick={handleRecordPayment} disabled={saving} className="btn-primary">
               {saving ? "Saving..." : "Record payment"}
             </button>
           </div>
+          </>)}
         </Modal>
+      )}
+
+      {/* Payment history for one student */}
+      {historyFee && (
+        <PaymentHistory
+          fee={historyFee}
+          termId={selectedTerm}
+          termLabel={`${currentTermName} · ${selectedYearObj?.year || ""}`}
+          onClose={() => setHistoryFee(null)}
+          onChanged={loadTermData}
+          showToast={showToast}
+        />
       )}
 
       {/* Add / edit a score */}
@@ -936,17 +1068,51 @@ function Terms({ user, students = [], showToast, onTermChanged, initialStatus = 
             </select>
           </Field>
 
-          <Field label="Score (0 – 100)">
-            <input
-              type="number"
-              min="0"
-              max="100"
-              value={assessForm.score}
-              onChange={(e) => setAssessForm({ ...assessForm, score: e.target.value })}
-              placeholder="75"
-              className="input-base tabular-nums"
-            />
-          </Field>
+          {/* Class score + exam score → total and grade shown live */}
+          <div className="grid grid-cols-2 gap-x-3">
+            <Field label={`Class score (out of ${CLASS_MAX})`}>
+              <input
+                type="number"
+                min="0"
+                max={CLASS_MAX}
+                step="0.5"
+                value={assessForm.classScore}
+                onChange={(e) => setAssessForm({ ...assessForm, classScore: e.target.value })}
+                placeholder="e.g. 24"
+                className="input-base tabular-nums"
+              />
+            </Field>
+            <Field label={`Exam score (out of ${EXAM_MAX})`}>
+              <input
+                type="number"
+                min="0"
+                max={EXAM_MAX}
+                step="0.5"
+                value={assessForm.examScore}
+                onChange={(e) => setAssessForm({ ...assessForm, examScore: e.target.value })}
+                placeholder="e.g. 52"
+                className="input-base tabular-nums"
+              />
+            </Field>
+          </div>
+
+          {/* Live total */}
+          {(assessForm.classScore !== "" || assessForm.examScore !== "") && (() => {
+            const total = num(assessForm.classScore) + num(assessForm.examScore)
+            const grade = total >= 80 ? "A" : total >= 70 ? "B" : total >= 60 ? "C" : total >= 50 ? "D" : "F"
+            const over  = num(assessForm.classScore) > CLASS_MAX || num(assessForm.examScore) > EXAM_MAX
+            return (
+              <div className={`-mt-1 mb-4 flex items-center justify-between rounded-xl px-4 py-2.5 ${over ? "bg-red-50 text-red-700" : "bg-slate-50"}`}>
+                <span className="text-sm text-slate-600">{over ? "A score is above its maximum" : "Total"}</span>
+                <span className="flex items-center gap-2">
+                  <span className="font-display text-lg font-semibold text-slate-900 tabular-nums">{Math.round(total * 100) / 100} / 100</span>
+                  {!over && (
+                    <span className={`inline-flex w-7 h-7 items-center justify-center text-sm font-bold rounded-lg ring-1 ring-inset ${gradeStyle(grade)}`}>{grade}</span>
+                  )}
+                </span>
+              </div>
+            )
+          })()}
 
           <Field label="Remarks (optional)">
             <input

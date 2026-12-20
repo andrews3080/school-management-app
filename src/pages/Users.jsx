@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react"
-import { UserPlus, Trash2, ShieldCheck, UsersRound, GraduationCap, BookOpen } from "lucide-react"
+import { UserPlus, Trash2, ShieldCheck, UsersRound, GraduationCap, BookOpen, KeyRound } from "lucide-react"
+import ResetPasswordModal from "../components/ResetPasswordModal"
 import { getUsers, updateUserRole, deleteUser } from "../api/students"
 import ConfirmModal from "../components/ConfirmModal"
 import StatCard from "../components/StatCard"
@@ -31,6 +32,7 @@ function Users({ user, showToast, onAddUser, refreshKey }) {
   const [confirmId, setConfirmId]     = useState(null)
   const [confirmName, setConfirmName] = useState("")
   const [assigning, setAssigning]     = useState(null)   // teacher whose subjects are being edited
+  const [resetting, setResetting]     = useState(null)   // user whose password is being reset
 
   // Load (or reload) the list of users with what they teach
   const load = async () => {
@@ -181,16 +183,27 @@ function Users({ user, showToast, onAddUser, refreshKey }) {
                         )}
                       </td>
 
-                      <td className="px-5 py-3.5 text-right">
+                      <td className="px-5 py-3.5">
                         {!isMe && (
-                          <button
-                            onClick={() => { setConfirmId(u.id); setConfirmName(u.name) }}
-                            aria-label={`Delete ${u.name}`}
-                            title="Delete"
-                            className="p-2 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors"
-                          >
-                            <Trash2 size={17} />
-                          </button>
+                          <div className="flex items-center justify-end gap-1">
+                            {/* Forgotten password → set a new one */}
+                            <button
+                              onClick={() => setResetting(u)}
+                              aria-label={`Reset password for ${u.name}`}
+                              title="Reset password"
+                              className="p-2 rounded-lg text-slate-500 hover:text-brand-600 hover:bg-brand-50 transition-colors"
+                            >
+                              <KeyRound size={17} />
+                            </button>
+                            <button
+                              onClick={() => { setConfirmId(u.id); setConfirmName(u.name) }}
+                              aria-label={`Delete ${u.name}`}
+                              title="Delete"
+                              className="p-2 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors"
+                            >
+                              <Trash2 size={17} />
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -210,6 +223,11 @@ function Users({ user, showToast, onAddUser, refreshKey }) {
           onSaved={() => { setAssigning(null); load() }}
           showToast={showToast}
         />
+      )}
+
+      {/* ── Reset a staff member's password ── */}
+      {resetting && (
+        <ResetPasswordModal user={resetting} onClose={() => setResetting(null)} showToast={showToast} />
       )}
 
       {/* ── Confirm delete ── */}

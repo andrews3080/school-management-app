@@ -74,10 +74,16 @@ export const registerUser = (name, email, password, role) =>
   request("/auth/register", { method: "POST", body: { name, email, password, role } })
 
 // STUDENTS
-export const getStudents   = ()            => requestList("/students")
+// status: "active" (default) or "withdrawn"
+export const getStudents   = (status = "active") => requestList(`/students?status=${status}`)
 export const addStudent    = (student)     => request("/students", { method: "POST", body: student })
 export const updateStudent = (id, student) => request(`/students/${id}`, { method: "PUT", body: student })
+// Only works for students with no payments or scores (added by mistake)
 export const deleteStudent = (id)          => request(`/students/${id}`, { method: "DELETE" })
+// A student who left: keeps their records, hides them from lists
+export const withdrawStudent  = (id, reason, date) =>
+  request(`/students/${id}/withdraw`, { method: "PUT", body: { reason, date } })
+export const reinstateStudent = (id) => request(`/students/${id}/reinstate`, { method: "PUT" })
 
 // TERMS
 export const getYears       = ()       => requestList("/terms/years")
@@ -107,6 +113,8 @@ export const addClass       = (name)     => request("/classes", { method: "POST"
 export const renameClass    = (id, name) => request(`/classes/${id}`, { method: "PUT", body: { name } })
 export const deleteClass    = (id)       => request(`/classes/${id}`, { method: "DELETE" })
 export const reorderClasses = (ids)      => request("/classes/order", { method: "PUT", body: { ids } })
+// Put every class back in school order: KG → Class → JHS (others last)
+export const autoSortClasses = ()        => request("/classes/order/auto", { method: "PUT" })
 export const getTermStats   = ()       => request("/terms/stats")
 
 export const setupTermFees = (termId, classFees) =>
@@ -114,8 +122,15 @@ export const setupTermFees = (termId, classFees) =>
 
 export const getTermFees = (termId) => requestList(`/terms/${termId}/fees`)
 
-export const recordTermPayment = (termId, studentId, amount) =>
-  request(`/terms/${termId}/fees/${studentId}`, { method: "PATCH", body: { amount } })
+// PAYMENTS (admin only) — every payment has its own receipt number
+// p = { studentId, termId, amount, method, reference, note } → returns the receipt data
+export const recordPayment  = (p)  => request("/payments", { method: "POST", body: p })
+// Filter by term and/or student: getPayments({ termId: 2, studentId: 5 })
+export const getPayments    = ({ termId, studentId } = {}) =>
+  requestList(`/payments?${new URLSearchParams({ ...(termId && { termId }), ...(studentId && { studentId }) })}`)
+// Undo a mistaken payment (kept in history, marked "Reversed")
+export const reversePayment = (id, reason) =>
+  request(`/payments/${id}/reverse`, { method: "POST", body: { reason } })
 
 export const getTermAssessments = (termId) => requestList(`/terms/${termId}/assessments`)
 
@@ -125,10 +140,24 @@ export const saveAssessment = (termId, data) =>
 export const getStudentAssessments = (termId, studentId) =>
   requestList(`/terms/${termId}/assessments/${studentId}`)
 
+// ATTENDANCE — admins (any class) and teachers (their classes)
+// The register for one class on one day: [{ student_id, fname, lname, status | null }, ...]
+export const getAttendance  = (cls, date) =>
+  requestList(`/attendance?${new URLSearchParams({ cls, date })}`)
+// records = [{ studentId, status: "present" | "late" | "absent" }, ...]
+export const saveAttendance = (cls, date, records) =>
+  request("/attendance", { method: "POST", body: { cls, date, records } })
+// Days present / late / absent per student for a term (optionally one class)
+export const getAttendanceSummary = (termId, cls) =>
+  requestList(`/attendance/summary?${new URLSearchParams({ termId, ...(cls && { cls }) })}`)
+
 // USERS
 export const getUsers       = ()         => requestList("/users")
 export const updateUserRole = (id, role) => request(`/users/${id}/role`, { method: "PUT", body: { role } })
 export const deleteUser     = (id)       => request(`/users/${id}`, { method: "DELETE" })
+// Admin only: set a new password for a staff member who forgot theirs
+export const resetUserPassword = (id, newPassword) =>
+  request(`/users/${id}/password`, { method: "PUT", body: { newPassword } })
 
 // Admin only: set what a teacher teaches.
 // assignments = [{ cls: "Class 3", subject_id: 1 }, ...]  (replaces the old list)

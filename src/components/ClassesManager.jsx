@@ -1,6 +1,6 @@
 import { useState } from "react"
-import { School, Plus, Pencil, Trash2, Check, X, ChevronUp, ChevronDown } from "lucide-react"
-import { addClass, renameClass, deleteClass, reorderClasses } from "../api/students"
+import { School, Plus, Pencil, Trash2, Check, X, ChevronUp, ChevronDown, ArrowDownWideNarrow } from "lucide-react"
+import { addClass, renameClass, deleteClass, reorderClasses, autoSortClasses } from "../api/students"
 import { useClasses, refreshClasses } from "../utils/useClasses"
 import ConfirmModal from "./ConfirmModal"
 
@@ -32,6 +32,20 @@ function ClassesManager({ showToast, onChanged }) {
   const reload = async () => {
     await refreshClasses()
     onChanged?.()
+  }
+
+  // ── Sort by school level (KG → Class → JHS → SHS) ──
+  const [sorting, setSorting] = useState(false)
+  const handleAutoSort = async () => {
+    setSorting(true)
+    const res = await autoSortClasses()
+    setSorting(false)
+    if (res.error) {
+      showToast(res.error, "error")
+      return
+    }
+    showToast("Classes sorted by school level")
+    reload()
   }
 
   // ── Add ──
@@ -102,12 +116,24 @@ function ClassesManager({ showToast, onChanged }) {
 
   return (
     <section className="card overflow-hidden">
-      <div className="px-5 pt-5">
-        <h2 className="text-lg font-semibold text-slate-800">Manage classes</h2>
-        <p className="text-sm text-slate-500 mt-0.5">
-          Add classes like KG 1 or JHS 1. They're placed in order automatically
-          (Nursery → KG → Class → JHS → SHS). Use the arrows to adjust the order if needed.
-        </p>
+      <div className="px-5 pt-5 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold text-slate-800">Manage classes</h2>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Add classes like KG 1 or JHS 1. They're placed in order automatically
+            (Nursery → KG → Class → JHS → SHS). Use the arrows to adjust the order if needed.
+          </p>
+        </div>
+        {/* Undo any manual moves: KG 1, KG 2, Class 1–6, JHS 1–3, ... */}
+        <button
+          onClick={handleAutoSort}
+          disabled={sorting || classes.length < 2}
+          className="btn-secondary whitespace-nowrap self-start"
+          title="Put every class back in order: KG → Class → JHS"
+        >
+          <ArrowDownWideNarrow size={17} aria-hidden="true" />
+          {sorting ? "Sorting..." : "Sort by school level"}
+        </button>
       </div>
 
       {/* ── Add a class ── */}

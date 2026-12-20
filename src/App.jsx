@@ -12,6 +12,7 @@ import TeacherDashboard from "./pages/TeacherDashboard"
 import Users from "./pages/Users"
 import Profile from "./pages/Profile"
 import Subjects from "./pages/Subjects"
+import Attendance from "./pages/Attendance"
 import NotificationBell from "./components/NotificationBell"
 import { Menu, CalendarDays } from "lucide-react"
 
@@ -23,6 +24,7 @@ const pageTitles = {
   terms:     "Fees & Terms",
   users:     "User Management",
   subjects:  "Subjects",
+  attendance: "Attendance",
   profile:   "My Profile",
 }
 
@@ -159,6 +161,7 @@ function App() {
     if (page === "terms")    return <Terms key={termsKey} user={user} students={students} showToast={showToast} onTermChanged={refreshCurrentTerm} initialStatus={termsFilter} />
     if (page === "users")    return <Users user={user} showToast={showToast} onAddUser={() => setShowRegister(true)} refreshKey={usersVersion} />
     if (page === "subjects") return <Subjects showToast={showToast} />
+    if (page === "attendance") return <Attendance user={user} currentTerm={currentTerm} showToast={showToast} />
     if (page === "profile")  return <Profile user={user} setUser={setUser} showToast={showToast} />
   }
 

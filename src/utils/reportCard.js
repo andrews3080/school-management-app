@@ -1,6 +1,7 @@
 import jsPDF from "jspdf"
 import autoTable from "jspdf-autotable"
-import { getSubjects, getTermAssessments, getTermFees } from "../api/students"
+import { getSubjects, getTermAssessments, getTermFees, getAttendanceSummary } from "../api/students"
+import { CLASS_MAX, EXAM_MAX, ageFrom } from "./constants"
 
 // ─────────────────────────────────────────────
 // Report cards (PDF) — one A4 page per student, for one term.
@@ -68,7 +69,7 @@ const classPositions = (assessments) => {
 // ─────────────────────────────────────────────
 // Draw ONE student's report card on the current page
 // ─────────────────────────────────────────────
-const drawReportCard = (doc, { student, term, subjects, scores, fee, rank }) => {
+const drawReportCard = (doc, { student, term, subjects, scores, fee, rank, attendance }) => {
   const W = doc.internal.pageSize.getWidth()
   const M = 14   // page margin (mm)
 
@@ -91,46 +92,65 @@ const drawReportCard = (doc, { student, term, subjects, scores, fee, rank }) => 
   // ── Student details box ──
   let y = 38
   doc.setFillColor(...LIGHT)
-  doc.roundedRect(M, y, W - 2 * M, 34, 2, 2, "F")
-  const detail = (label, value, x, yy) => {
+  doc.roundedRect(M, y, W - 2 * M, 49, 2, 2, "F")
+  const detail = (label, value, x, yy, maxWidth) => {
     doc.setFontSize(8); doc.setTextColor(...MUTED); doc.setFont("helvetica", "normal")
     doc.text(label.toUpperCase(), x, yy)
     doc.setFontSize(11); doc.setTextColor(...DARK); doc.setFont("helvetica", "bold")
-    doc.text(String(value), x, yy + 6)
+    // Long values (e.g. a guardian's full name) are shortened to fit
+    let text = String(value)
+    while (maxWidth && text.length > 3 && doc.getTextWidth(text) > maxWidth) text = text.slice(0, -2)
+    doc.text(text === String(value) ? text : text + "…", x, yy + 6)
   }
   const col = (W - 2 * M) / 4
-  detail("Student",  `${student.fname} ${student.lname}`, M + 5, y + 9)
-  detail("Class",    student.cls,                          M + 5 + col * 2, y + 9)
-  detail("Gender",   student.gender || "—",                M + 5 + col * 3, y + 9)
-  // Second row, with a clear gap below the first
+  const age = ageFrom(student.date_of_birth)
+  const dob = student.date_of_birth
+    ? `${new Date(student.date_of_birth).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}${age != null ? ` (${age})` : ""}`
+    : "—"
+  // Row 1
+  detail("Student",  `${student.fname} ${student.lname}`, M + 5, y + 9, col * 2 - 8)
+  detail("Class",    student.cls,                          M + 5 + col * 2, y + 9, col - 8)
+  detail("Gender",   student.gender || "—",                M + 5 + col * 3, y + 9, col - 8)
+  // Row 2
+  detail("Admission no.", student.admission_no || "—", M + 5, y + 23, col - 8)
+  detail("Date of birth", dob,                          M + 5 + col, y + 23, col - 8)
+  detail("Guardian", student.guardian_name || "—",      M + 5 + col * 2, y + 23, col * 2 - 8)
+  // Row 3
   detail("Position in class",
-    rank ? `${ordinal(rank.position)} of ${rank.classSize}` : "—", M + 5, y + 24)
-  detail("Average",  rank ? `${rank.average.toFixed(1)}%` : "—", M + 5 + col * 2, y + 24)
-  detail("Overall grade", rank ? gradeFor(rank.average) : "—",   M + 5 + col * 3, y + 24)
+    rank ? `${ordinal(rank.position)} of ${rank.classSize}` : "—", M + 5, y + 37, col - 8)
+  detail("Attendance",
+    attendance?.days ? `${attendance.present + attendance.late} of ${attendance.days} days` : "—", M + 5 + col, y + 37, col - 8)
+  detail("Average",  rank ? `${rank.average.toFixed(1)}%` : "—", M + 5 + col * 2, y + 37, col - 8)
+  detail("Overall grade", rank ? gradeFor(rank.average) : "—",   M + 5 + col * 3, y + 37, col - 8)
 
   // ── Results table: every subject ──
+  // Class score + exam score = total. Older scores have only a total ("—" for the parts).
+  const fmt  = (v) => (v == null ? "—" : (Number(v) % 1 ? Number(v).toFixed(1) : Number(v)))
   const rows = subjects.map((s, i) => {
     const a = scores.find(x => x.subject_id === s.id)
-    if (!a) return [i + 1, s.name, "—", "—", "Not assessed"]
+    if (!a) return [i + 1, s.name, "—", "—", "—", "—", "Not assessed"]
     const score = Number(a.score) || 0
-    return [i + 1, s.name, score % 1 ? score.toFixed(1) : score, a.grade || gradeFor(score), a.remarks || gradeMeaning[a.grade || gradeFor(score)]]
+    const grade = a.grade || gradeFor(score)
+    return [i + 1, s.name, fmt(a.class_score), fmt(a.exam_score), fmt(score), grade, a.remarks || gradeMeaning[grade]]
   })
   const total = scores.reduce((s, a) => s + (Number(a.score) || 0), 0)
 
   autoTable(doc, {
-    startY: y + 41,
+    startY: y + 56,
     margin: { left: M, right: M },
-    head: [["#", "Subject", "Score (%)", "Grade", "Remarks"]],
+    head: [["#", "Subject", `Class (${CLASS_MAX})`, `Exam (${EXAM_MAX})`, "Total (100)", "Grade", "Remarks"]],
     body: rows,
-    foot: [["", "Total", total % 1 ? total.toFixed(1) : total, "", `${scores.length} of ${subjects.length} subjects assessed`]],
+    foot: [["", "Total", "", "", fmt(total), "", `${scores.length} of ${subjects.length} subjects assessed`]],
     theme: "grid",
-    styles:     { fontSize: 10, cellPadding: 2.5, lineColor: [226, 232, 240], lineWidth: 0.2, textColor: DARK },
-    headStyles: { fillColor: BLUE, textColor: 255, fontStyle: "bold" },
+    styles:     { fontSize: 9.5, cellPadding: 2.3, lineColor: [226, 232, 240], lineWidth: 0.2, textColor: DARK },
+    headStyles: { fillColor: BLUE, textColor: 255, fontStyle: "bold", fontSize: 9 },
     footStyles: { fillColor: LIGHT, textColor: DARK, fontStyle: "bold" },
     columnStyles: {
-      0: { cellWidth: 10, halign: "center" },
-      2: { cellWidth: 24, halign: "center" },
-      3: { cellWidth: 18, halign: "center", fontStyle: "bold" },
+      0: { cellWidth: 9,  halign: "center" },
+      2: { cellWidth: 20, halign: "center" },
+      3: { cellWidth: 20, halign: "center" },
+      4: { cellWidth: 22, halign: "center", fontStyle: "bold" },
+      5: { cellWidth: 15, halign: "center", fontStyle: "bold" },
     },
   })
   y = doc.lastAutoTable.finalY + 8
@@ -159,6 +179,12 @@ const drawReportCard = (doc, { student, term, subjects, scores, fee, rank }) => 
     headStyles: { fillColor: LIGHT, textColor: MUTED, fontStyle: "bold" },
   })
   y = doc.lastAutoTable.finalY + 12
+
+  // Not enough room left for remarks + signatures? Continue on a new page.
+  if (y + 60 > doc.internal.pageSize.getHeight() - 15) {
+    doc.addPage()
+    y = 20
+  }
 
   // ── Remarks + signatures ──
   const line = (label, yy) => {
@@ -192,11 +218,14 @@ export const downloadReportCards = async ({ students, term }) => {
   if (!students?.length) return { error: "No students to print" }
   if (!term?.id)         return { error: "Choose a term first" }
 
-  const [subjects, assessments, fees] = await Promise.all([
+  const [subjects, assessments, fees, attendanceList] = await Promise.all([
     getSubjects(),
     getTermAssessments(term.id),
     getTermFees(term.id),
+    getAttendanceSummary(term.id),
   ])
+  // studentId → { days, present, late, absent }
+  const attendanceOf = new Map(attendanceList.map(a => [a.student_id, a]))
   if (subjects.length === 0) return { error: "Add some subjects first" }
 
   const ranks = classPositions(assessments)
@@ -220,6 +249,7 @@ export const downloadReportCards = async ({ students, term }) => {
       scores: assessments.filter(a => a.student_id === student.id),
       fee:    fees.find(f => f.student_id === student.id),
       rank:   ranks.get(student.id),
+      attendance: attendanceOf.get(student.id),
     })
   })
 

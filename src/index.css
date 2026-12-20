@@ -104,6 +104,15 @@
     @apply bg-white rounded-2xl border border-slate-200/70 shadow-sm;
   }
 
+  /* Hide the scrollbar but keep scrolling (mouse wheel, touchpad, touch) */
+  .no-scrollbar {
+    scrollbar-width: none;          /* Firefox */
+    -ms-overflow-style: none;       /* old Edge */
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;                  /* Chrome, Edge, Safari */
+  }
+
   /* Small pop-in animation for modals */
   .animate-in {
     animation: pop-in 180ms ease-out;

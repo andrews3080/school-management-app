@@ -1,19 +1,21 @@
 import { useState, useEffect } from "react"
-import { Search, Plus, Pencil, Trash2, Phone, UsersRound, UserRound, CircleCheck, CircleAlert, SearchX, FileText } from "lucide-react"
+import { Search, Plus, Pencil, UserMinus, Phone, UsersRound, UserRound, CircleCheck, CircleAlert, SearchX, FileText } from "lucide-react"
 import { downloadReportCards } from "../utils/reportCard"
-import ConfirmModal from "../components/ConfirmModal"
 import Modal from "../components/Modal"
 import Field from "../components/Field"
 import StatCard from "../components/StatCard"
-import { addStudent, updateStudent, deleteStudent, getTermFees } from "../api/students"
+import WithdrawModal from "../components/WithdrawModal"
+import WithdrawnStudents from "../components/WithdrawnStudents"
+import { addStudent, updateStudent, getTermFees } from "../api/students"
 import { useClasses } from "../utils/useClasses"
 import {
-  cedis, num, feeStatus, feeStatusStyles, initials, avatarColor, teacherClasses,
+  cedis, num, feeStatus, feeStatusStyles, initials, avatarColor, teacherClasses, ageFrom,
 } from "../utils/constants"
 
 const emptyForm = {
   fname: "", lname: "", cls: "",   // "" = first class in the list (classes load from the server)
   gender: "Male", contact: "",
+  admission_no: "", date_of_birth: "", guardian_name: "",   // optional details
 }
 
 // Buttons for the fee-status filter above the table
@@ -33,8 +35,8 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
   const [errors, setErrors]             = useState({})
   const [editId, setEditId]             = useState(null)
   const [saving, setSaving]             = useState(false)
-  const [confirmId, setConfirmId]       = useState(null)
-  const [confirmName, setConfirmName]   = useState("")
+  const [view, setView]                 = useState("active")   // "active" or "withdrawn" (admins)
+  const [withdrawing, setWithdrawing]   = useState(null)       // student being withdrawn
   const [feesByStudent, setFeesByStudent] = useState({})  // { studentId: term_fees record }
   const [printingId, setPrintingId]       = useState(null) // student whose report card is being made
   const isAdmin = user?.role === "admin"
@@ -58,7 +60,7 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
 
   // ── Filter by search text, class and fee status ──
   const filtered = students.filter(s => {
-    const matchSearch = `${s.fname} ${s.lname} ${s.cls} ${s.contact}`.toLowerCase().includes(search.toLowerCase())
+    const matchSearch = `${s.fname} ${s.lname} ${s.cls} ${s.contact} ${s.admission_no || ""} ${s.guardian_name || ""}`.toLowerCase().includes(search.toLowerCase())
     const matchClass  = !classFilter || s.cls === classFilter
     const status      = feeStatus(feesByStudent[s.id])
     const matchStatus = !statusFilter
@@ -111,6 +113,9 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
       cls:     form.cls || allClasses[0],
       gender:  form.gender,
       contact: form.contact.trim(),
+      admission_no:  form.admission_no.trim(),   // blank = made automatically (e.g. ADM-0007)
+      date_of_birth: form.date_of_birth || null,
+      guardian_name: form.guardian_name.trim(),
     }
 
     setSaving(true)
@@ -144,25 +149,6 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
     closeModal()
   }
 
-  // ── Delete ──
-  const handleDeleteClick = (id, name) => {
-    setConfirmId(id)
-    setConfirmName(name)
-  }
-
-  const handleConfirmDelete = async () => {
-    const res = await deleteStudent(confirmId)
-    // If the delete failed, keep the student in the list and say why
-    if (res.error) {
-      showToast(res.error, "error")
-    } else {
-      setStudents(students.filter(s => s.id !== confirmId))
-      showToast(`${confirmName} removed successfully`, "info")
-    }
-    setConfirmId(null)
-    setConfirmName("")
-  }
-
   // Download one student's report card for the current term (PDF)
   const handleReportCard = async (s) => {
     if (!currentTerm) {
@@ -179,7 +165,12 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
   // Open edit form with the student's details filled in
   const handleEdit = (s) => {
     setEditId(s.id)
-    setForm({ fname: s.fname, lname: s.lname, cls: s.cls, gender: s.gender, contact: s.contact })
+    setForm({
+      fname: s.fname, lname: s.lname, cls: s.cls, gender: s.gender, contact: s.contact,
+      admission_no:  s.admission_no || "",
+      date_of_birth: s.date_of_birth ? String(s.date_of_birth).slice(0, 10) : "",
+      guardian_name: s.guardian_name || "",
+    })
     setShowModal(true)
   }
 
@@ -197,11 +188,37 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
           </p>
         </div>
         {isAdmin && (
-          <button onClick={() => setShowModal(true)} className="btn-primary self-start sm:self-auto">
-            <Plus size={18} aria-hidden="true" /> Add student
-          </button>
+          <div className="flex flex-wrap gap-2 self-start sm:self-auto">
+            {/* Switch between current students and those who have left */}
+            <div className="flex p-1 bg-slate-200/60 rounded-xl" role="group" aria-label="Which students">
+              {[["active", "Active"], ["withdrawn", "Withdrawn"]].map(([id, label]) => (
+                <button
+                  key={id}
+                  onClick={() => setView(id)}
+                  aria-pressed={view === id}
+                  className={`px-3.5 py-1.5 text-sm font-semibold rounded-lg transition-all duration-150
+                    ${view === id ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {view === "active" && (
+              <button onClick={() => setShowModal(true)} className="btn-primary">
+                <Plus size={18} aria-hidden="true" /> Add student
+              </button>
+            )}
+          </div>
         )}
       </div>
+
+      {/* ── Withdrawn students view (admins) ── */}
+      {view === "withdrawn" ? (
+        <WithdrawnStudents
+          showToast={showToast}
+          onReinstated={(s) => { setStudents([...students, s]); loadFees() }}
+        />
+      ) : (<>
 
       {/* ── Summary cards ── */}
       {isAdmin ? (
@@ -232,7 +249,7 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
             <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" aria-hidden="true" />
             <input
               type="search"
-              placeholder="Search by name, class or contact..."
+              placeholder="Search by name, admission no., class or guardian..."
               aria-label="Search students"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -276,7 +293,7 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
                 <th className="px-5 py-3">Student</th>
                 <th className="px-5 py-3">Class</th>
                 <th className="px-5 py-3 hidden md:table-cell">Gender</th>
-                <th className="px-5 py-3 hidden lg:table-cell">Guardian contact</th>
+                <th className="px-5 py-3 hidden lg:table-cell">Guardian</th>
                 {isAdmin && <th className="px-5 py-3">Fees this term</th>}
                 {isAdmin && <th className="px-5 py-3 text-right"><span className="sr-only">Actions</span></th>}
               </tr>
@@ -317,6 +334,11 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
                         </div>
                         <div className="min-w-0">
                           <p className="font-semibold text-slate-800 truncate">{s.fname} {s.lname}</p>
+                          {/* Admission number + age */}
+                          <p className="text-xs text-slate-500">
+                            <span className="font-mono">{s.admission_no}</span>
+                            {ageFrom(s.date_of_birth) != null && ` · ${ageFrom(s.date_of_birth)} yrs`}
+                          </p>
                           <p className="text-xs text-slate-500 lg:hidden flex items-center gap-1">
                             <Phone size={12} aria-hidden="true" /> {s.contact}
                           </p>
@@ -332,7 +354,10 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
 
                     <td className="px-5 py-3.5 text-slate-600 hidden md:table-cell">{s.gender}</td>
 
-                    <td className="px-5 py-3.5 text-slate-600 hidden lg:table-cell whitespace-nowrap">{s.contact}</td>
+                    <td className="px-5 py-3.5 text-slate-600 hidden lg:table-cell whitespace-nowrap">
+                      {s.guardian_name && <p className="text-slate-800">{s.guardian_name}</p>}
+                      <p className={s.guardian_name ? "text-xs text-slate-500" : ""}>{s.contact}</p>
+                    </td>
 
                     {/* Fee badge + amount + small progress bar (admins only) */}
                     {isAdmin && <td className="px-5 py-3.5 min-w-44">
@@ -377,13 +402,14 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
                           >
                             <Pencil size={17} />
                           </button>
+                          {/* Withdraw (left the school) — records are kept */}
                           <button
-                            onClick={() => handleDeleteClick(s.id, `${s.fname} ${s.lname}`)}
-                            aria-label={`Remove ${s.fname} ${s.lname}`}
-                            title="Remove"
+                            onClick={() => setWithdrawing(s)}
+                            aria-label={`Withdraw ${s.fname} ${s.lname}`}
+                            title="Withdraw (left the school)"
                             className="p-2 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors"
                           >
-                            <Trash2 size={17} />
+                            <UserMinus size={17} />
                           </button>
                         </div>
                       </td>
@@ -402,6 +428,7 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
           </div>
         )}
       </section>
+      </>)}
 
       {/* ── Add / Edit student form ── */}
       {showModal && (
@@ -447,16 +474,51 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
             </Field>
           </div>
 
-          <Field label="Guardian contact" error={errors.contact}>
-            <input
-              name="contact"
-              type="tel"
-              value={form.contact}
-              onChange={handleChange}
-              placeholder="0244 000 000"
-              className={`input-base ${errors.contact ? "input-error" : ""}`}
-            />
-          </Field>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
+            <Field label="Date of birth (optional)">
+              <input
+                name="date_of_birth"
+                type="date"
+                value={form.date_of_birth}
+                max={new Date().toISOString().slice(0, 10)}
+                onChange={handleChange}
+                className="input-base"
+              />
+            </Field>
+            <Field label="Admission number">
+              <input
+                name="admission_no"
+                value={form.admission_no}
+                onChange={handleChange}
+                maxLength={30}
+                placeholder={editId ? "" : "Leave blank to create one"}
+                className="input-base"
+              />
+            </Field>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
+            <Field label="Guardian name (optional)">
+              <input
+                name="guardian_name"
+                value={form.guardian_name}
+                onChange={handleChange}
+                maxLength={100}
+                placeholder="e.g. Mrs. Akosua Mensah"
+                className="input-base"
+              />
+            </Field>
+            <Field label="Guardian contact" error={errors.contact}>
+              <input
+                name="contact"
+                type="tel"
+                value={form.contact}
+                onChange={handleChange}
+                placeholder="0244 000 000"
+                className={`input-base ${errors.contact ? "input-error" : ""}`}
+              />
+            </Field>
+          </div>
 
           <div className="flex gap-2 justify-end mt-6 pt-4 border-t border-slate-100">
             <button onClick={closeModal} className="btn-secondary">
@@ -469,13 +531,16 @@ function Students({ students, setStudents, showToast, user, currentTerm }) {
         </Modal>
       )}
 
-      {/* ── Confirm delete ── */}
-      {confirmId && (
-        <ConfirmModal
-          message={`${confirmName} will be permanently removed from the system, along with their fee records and scores.`}
-          confirmText={`delete ${confirmName}`}
-          onConfirm={handleConfirmDelete}
-          onCancel={() => { setConfirmId(null); setConfirmName("") }}
+      {/* ── Withdraw a student (records are kept) ── */}
+      {withdrawing && (
+        <WithdrawModal
+          student={withdrawing}
+          onClose={() => setWithdrawing(null)}
+          onDone={(id) => {
+            setStudents(students.filter(s => s.id !== id))
+            setWithdrawing(null)
+          }}
+          showToast={showToast}
         />
       )}
     </div>
