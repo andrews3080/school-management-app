@@ -1,4 +1,8 @@
-const BASE_URL = "http://localhost:3000/api"
+// Where the backend lives.
+//   On your laptop: http://localhost:3000/api (the default below)
+//   Online: set VITE_API_URL on Vercel, e.g. https://assk-tec-api.onrender.com/api
+//   (Vite only reads settings that start with VITE_, when the site is BUILT)
+const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:3000/api"
 
 // Get token from localStorage
 const getToken = () => localStorage.getItem("token")
